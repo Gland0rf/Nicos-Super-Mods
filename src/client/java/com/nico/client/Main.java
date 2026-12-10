@@ -1,5 +1,6 @@
 package com.nico.client;
 
+import com.nico.client.dailies.DailyPlannerFeature;
 import com.nico.client.history.SkyblockHistoryFeature;
 import com.nico.client.hud.HudLayoutManager;
 import com.nico.client.inventoryLayouts.core.InventoryLayoutsFeature;
@@ -21,6 +22,7 @@ public final class Main implements ClientModInitializer {
 
         HudLayoutManager hudLayout = ClientFeatureInitializer.initialize(bazaarService);
         SkyblockHistoryFeature.initialize();
+        DailyPlannerFeature.initialize();
         MemLeakFeature.initialize();
 
         InventoryLayoutsFeature.initialize();

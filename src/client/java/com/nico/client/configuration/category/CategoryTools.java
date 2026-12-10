@@ -15,6 +15,11 @@ public class CategoryTools {
     @Accordion
     public FeatureOptions.IntegratedWiki wiki = new FeatureOptions.IntegratedWiki();
 
+    @FeatureId(value = "dailyPlanner")
+    @ConfigOption(name = "Daily Planner", desc = "Daily activities, personal completion tracking, and reset reminders.")
+    @Accordion
+    public FeatureOptions.DailyPlanner dailyPlanner = new FeatureOptions.DailyPlanner();
+
     @FeatureId(value = "skyblockWrapped")
     @ConfigOption(name = "SkyBlock Wrapped", desc = "Configure the statistics displayed in your SkyBlock Wrapped.")
     @Accordion

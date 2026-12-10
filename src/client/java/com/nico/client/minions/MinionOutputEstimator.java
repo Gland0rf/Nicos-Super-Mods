@@ -72,7 +72,7 @@ public class MinionOutputEstimator {
                 continue;
             }
 
-            double value = amount * price.getAsDouble();
+            double value = amount * price.getAsDouble() * (1.0D - setup.getSaleTaxRate());
             coinValueByProduct.put(productId, value);
             coinsPerDay += value;
         }

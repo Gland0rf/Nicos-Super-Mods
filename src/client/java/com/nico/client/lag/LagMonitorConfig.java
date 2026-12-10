@@ -24,7 +24,7 @@ public final class LagMonitorConfig {
     public boolean showTitles = true;
     public boolean showEndReport = true;
     public boolean copyTpsLossToClipboard = true;
-    public boolean debugLogging = true;
+    public boolean debugLogging = false;
 
     public boolean showInDungeons = true;
     public boolean showOnHypixelOutsideDungeons = true;

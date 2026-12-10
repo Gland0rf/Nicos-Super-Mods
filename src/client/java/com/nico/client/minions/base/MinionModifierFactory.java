@@ -11,6 +11,14 @@ public final class MinionModifierFactory {
             String rawDisplayName,
             MinionDefinition definition
     ) {
+        return fromItemName(rawDisplayName, definition, "UNKNOWN");
+    }
+
+    public static Optional<DetectedMinionModifier> fromItemName(
+            String rawDisplayName,
+            MinionDefinition definition,
+            String minionCategory
+    ) {
         if (rawDisplayName == null || rawDisplayName.trim().isEmpty()) {
             return Optional.empty();
         }
@@ -45,7 +53,14 @@ public final class MinionModifierFactory {
                 return Optional.of(speed(name, 35.0D));
 
             case "Everburning Flame":
-                return Optional.of(speed(name, 40.0D));
+                // Official wiki: +35% normally; +40% for Combat, except Spider.
+                if (minionCategory == null || minionCategory.equalsIgnoreCase("UNKNOWN")) {
+                    return Optional.of(DetectedMinionModifier.unsupported(
+                            name, "35% normally, 40% for combat (Spider stays 35%)"));
+                }
+                boolean isCombat = minionCategory.equalsIgnoreCase("COMBAT");
+                boolean isSpider = definition != null && "SPIDER".equals(definition.getMinionId());
+                return Optional.of(speed(name, isCombat && !isSpider ? 40.0D : 35.0D));
 
             case "Hamster Wheel":
                 return Optional.of(speed(name, 50.0D));
@@ -91,11 +106,11 @@ public final class MinionModifierFactory {
                 ));
 
             case "Budget Hopper":
+                return Optional.of(DetectedMinionModifier.unsupported(
+                        name, "Overflow: 50% of NPC sell value, not included in this estimate"));
             case "Enchanted Hopper":
                 return Optional.of(DetectedMinionModifier.unsupported(
-                        name,
-                        "Automated shipping percentage is not modeled yet"
-                ));
+                        name, "Overflow: 70% of NPC sell value, not included in this estimate"));
 
             case "Corrupt Soil":
             case "Lesser Soulflow Engine":

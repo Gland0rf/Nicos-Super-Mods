@@ -15,6 +15,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -32,6 +35,8 @@ import java.util.regex.Pattern;
 public final class SkyblockHistoryFeature {
     private static final WrappedStore WRAPPED = new WrappedStore();
     private static final PlayerMemoryStore PLAYER_MEMORY = new PlayerMemoryStore();
+    private static final BlockBreakConfirmations BLOCK_CONFIRMATIONS = new BlockBreakConfirmations();
+    private static final Map<BlockPos, PendingHarvest> PENDING_HARVESTS = new HashMap<>();
 
     // Hypixel Skyblock epoch: Early Spring 1st, Year 1 at 2019-06-11 17:55 UTC
     // One Skyblock day is 20 real minutes and one year is 372 Skyblock days.
@@ -41,13 +46,19 @@ public final class SkyblockHistoryFeature {
 
     private static final Pattern USERNAME_AT_END = Pattern.compile("([A-Za-z0-9_]{1,16})$");
     private static final Pattern JOINED_EXISTING_PARTY = Pattern.compile(
-                  "(?i)^you have joined\\s+(?:\\[[^]]+]\\s*)?([A-Za-z0-9_]{1,16})['’]s party!$"
+            "(?i)^you have joined\\s+(?:\\[[^]]+]\\s*)?([A-Za-z0-9_]{1,16})['’]s party!$"
+    );
+    private static final Pattern PARTY_MEMBER_JOINED = Pattern.compile(
+            "(?i)^(.*?)\\s+(?:has\\s+)?joined\\s+the\\s+(?:party|dungeon group|kuudra group)[!.]?(?:\\s*\\([^)]*\\))?$"
+    );
+    private static final Pattern FINDER_GROUP_JOINED = Pattern.compile(
+            "(?i)^(?:(?:party|dungeon|kuudra) finder)\\s*>\\s*(.*?)\\s+(?:has\\s+)?joined\\s+the\\s+group[!.]?(?:\\s*\\([^)]*\\))?$"
     );
     private static final Pattern PARTY_CHAT_SENDER = Pattern.compile(
-            "(?i)^party\\s*>\\s*(?:\\[[^]]+]\\s*)?([A-Za-z0-9_]{1,16})\\s*:"
+            "(?i)^party\\s*>\\s*(?:\\[[^]]+]\\s*)*([A-Za-z0-9_]{1,16})\\s*:"
     );
     private static final Pattern PARTY_MEMBER_LEFT = Pattern.compile(
-            "(?i)^(?:\\[[^]]+]\\s*)?([A-Za-z0-9_]{1,16})\\s+(?:left the party\\.?|has left the party\\.?|has been removed from the party\\.?|was removed from your party.*|was kicked from the party.*|has been kicked from the party.*)$"
+            "(?i)^(?:party\\s*>\\s*)?(?:\\[[^]]+]\\s*)*([A-Za-z0-9_]{1,16})\\s+(?:left|has left|has been removed from|was removed from|was kicked from|has been kicked from)\\s+(?:the|your)\\s+(?:party|dungeon group|kuudra group)[.!]?$"
     );
 
     private static final Pattern COINS = Pattern.compile("(?i)([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*([kmbt])?\\s+coins?");
@@ -88,6 +99,8 @@ public final class SkyblockHistoryFeature {
     private static String dungeonFloor = "Unknown";
     private static final Set<String> dungeonTeammates = new LinkedHashSet<>();
     private static final Set<String> currentPartyMembers = new HashSet<>();
+    private static final Map<String, PreviousEncounter> currentPartyPreviews = new HashMap<>();
+    private static final Set<String> announcedPartyMembers = new HashSet<>();
 
     private static String currentSlayer = "";
     private static long slayerBossStartMillis;
@@ -148,6 +161,46 @@ public final class SkyblockHistoryFeature {
         return partyMemoryEnabled();
     }
 
+    /** Print memory on demand, without requiring a new join announcement. */
+    public static void showCurrentPartyMemory() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) return;
+        if (!partyMemoryEnabled()) {
+            minecraft.player.sendSystemMessage(Component.literal("§e[NSM Party Memory] Enable Party Memory in /nsm first."));
+            return;
+        }
+
+        Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (String member : currentPartyMembers) {
+            PlayerMemory memory = PLAYER_MEMORY.get(member);
+            names.add(memory != null && !memory.displayName.isBlank() ? memory.displayName : member);
+        }
+        names.removeIf(name -> name.equalsIgnoreCase(minecraft.player.getName().getString()));
+
+        if (names.isEmpty()) {
+            minecraft.player.sendSystemMessage(Component.literal("§e[NSM Party Memory] No current party members found."));
+            return;
+        }
+
+        minecraft.player.sendSystemMessage(Component.literal("§b[NSM Party Memory] §7Current party history (" + names.size() + " players):"));
+        long now = System.currentTimeMillis();
+        for (String name : names) {
+            String key = name.toLowerCase(Locale.ROOT);
+            PreviousEncounter previous = currentPartyPreviews.get(key);
+            if (previous == null) {
+                PlayerMemory memory = PLAYER_MEMORY.get(name);
+                previous = memory == null ? PreviousEncounter.NONE : new PreviousEncounter(
+                        memory.encounters, memory.dungeonRuns, memory.lastSeenMillis, memory.usualClass()
+                );
+            }
+            if (previous.known()) {
+                minecraft.player.sendSystemMessage(Component.literal(formatPlayerMemoryLine(name, previous, previous.daysSince(now))));
+            } else {
+                minecraft.player.sendSystemMessage(Component.literal("§8↻ §b" + name + " §7- no previous encounters."));
+            }
+        }
+    }
+
     public static void onOutgoingChat() {
         if (!tracking()) return;
         WRAPPED.today().chatMessagesSent++;
@@ -163,34 +216,72 @@ public final class SkyblockHistoryFeature {
         observePurse(purse, System.currentTimeMillis());
     }
 
-    public static void onBlockBreakAttempt(BlockPos pos) {
+    /** Save a candidate only. Do not count START_DESTROY_BLOCK as a successful break. */
+    public static synchronized void onBlockBreakAttempt(BlockPos pos) {
         if (!tracking() || pos == null) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) return;
-
-        String block = BuiltInRegistries.BLOCK.getKey(minecraft.level.getBlockState(pos).getBlock()).getPath();
-        if (block == null || block.isBlank()) return;
-
-        DayStats day = WRAPPED.today();
+        BlockState state = minecraft.level.getBlockState(pos);
+        String block = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
         LocationUtils.Island area = LocationUtils.getCurrentArea();
 
         String crop = cropName(block, minecraft);
-        if (crop != null && (area == LocationUtils.Island.GARDEN || area == LocationUtils.Island.FARMING_ISLAND)) {
-            day.cropsBroken++;
-            day.farmedCrops.merge(crop, 1L, Long::sum);
-        }
-
         String wood = woodName(block, area);
-        if (wood != null && (area == LocationUtils.Island.THE_PARK || area == LocationUtils.Island.GALATEA || area == LocationUtils.Island.THORRUS_CANYON)) {
-            day.logsBroken++;
-            day.choppedWoods.merge(wood, 1L, Long::sum);
-        }
+        String resource = MINING_AREAS.contains(area.displayName) ? miningResourceName(block) : null;
+        if ((crop == null || (area != LocationUtils.Island.GARDEN && area != LocationUtils.Island.FARMING_ISLAND))
+                && (wood == null || (area != LocationUtils.Island.THE_PARK
+                && area != LocationUtils.Island.GALATEA && area != LocationUtils.Island.THORRUS_CANYON))
+                && resource == null) return;
+        long now = System.currentTimeMillis();
+        BLOCK_CONFIRMATIONS.attempt(pos.toShortString(), block, age(state), now);
+        PENDING_HARVESTS.put(pos, new PendingHarvest(
+                crop != null && (area == LocationUtils.Island.GARDEN || area == LocationUtils.Island.FARMING_ISLAND) ? crop : null,
+                wood != null && (area == LocationUtils.Island.THE_PARK || area == LocationUtils.Island.GALATEA || area == LocationUtils.Island.THORRUS_CANYON) ? wood : null,
+                resource, now));
+        if (PENDING_HARVESTS.size() > 1024) PENDING_HARVESTS.clear();
+    }
 
-        if (MINING_AREAS.contains(area.displayName)) {
-            String resource = miningResourceName(block);
-            if (resource != null) day.minedResources.merge(resource, 1L, Long::sum);
+    /** Only a server-authoritative block state change can confirm a harvest. */
+    public static synchronized void onServerBlockUpdate(BlockPos pos, BlockState newState) {
+        if (pos == null || newState == null || !tracking()) return;
+        PendingHarvest pending = PENDING_HARVESTS.get(pos);
+        if (pending == null) return;
+        long now = System.currentTimeMillis();
+        String block = BuiltInRegistries.BLOCK.getKey(newState.getBlock()).getPath();
+        if (!BLOCK_CONFIRMATIONS.confirmed(pos.toShortString(), block, age(newState), now)) {
+            if (now - pending.millis() > 3_500L) PENDING_HARVESTS.remove(pos);
+            return;
+        }
+        PENDING_HARVESTS.remove(pos);
+        DayStats day = WRAPPED.today();
+        if (pending.crop() != null) {
+            day.cropsBroken++;
+            day.farmedCrops.merge(pending.crop(), 1L, Long::sum);
+        }
+        if (pending.wood() != null) {
+            day.logsBroken++;
+            day.choppedWoods.merge(pending.wood(), 1L, Long::sum);
+        }
+        if (pending.resource() != null) {
+            day.minedResources.merge(pending.resource(), 1L, Long::sum);
         }
         WRAPPED.markDirty();
+    }
+
+    private static Integer age(BlockState state) {
+        for (Property<?> property : state.getProperties()) {
+            if (property instanceof IntegerProperty ageProperty && property.getName().equals("age")) {
+                return state.getValue(ageProperty);
+            }
+        }
+        return null;
+    }
+
+    private record PendingHarvest(String crop, String wood, String resource, long millis) { }
+
+    public static synchronized void clearPendingBlockBreaks() {
+        BLOCK_CONFIRMATIONS.clear();
+        PENDING_HARVESTS.clear();
     }
 
     /** Called by DungeonRunPacketDetector so title-based end markers are captured too */
@@ -351,7 +442,7 @@ public final class SkyblockHistoryFeature {
 
         long now = System.currentTimeMillis();
         if (partyMemoryEnabled()) parsePartyMemory(text, now);
-        else currentPartyMembers.clear();
+        else clearCurrentParty();
         parsePet(text);
         parseKuudraTierHint(text);
         parseFinancials(text);
@@ -365,10 +456,23 @@ public final class SkyblockHistoryFeature {
     private static void parsePartyMemory(String text, long now) {
         if (!partyMemoryEnabled()) return;
         String lower = text.toLowerCase(Locale.ROOT);
+
+        // Block party chat from doing shi
+        Matcher partyChat = PARTY_CHAT_SENDER.matcher(text);
+        if (partyChat.find()) {
+            trackPartyMember(partyChat.group(1), now, false);
+            return;
+        }
+
         Matcher joinedExisting = JOINED_EXISTING_PARTY.matcher(text);
         if (joinedExisting.matches()) {
-            currentPartyMembers.clear();
-            trackPartyMember(joinedExisting.group(1), now);
+            clearCurrentParty();
+            trackPartyMember(joinedExisting.group(1), now, true);
+            return;
+        }
+        if (lower.equals("you have joined the party!")
+                || lower.equals("you have joined the party.")) {
+            clearCurrentParty();
             return;
         }
 
@@ -379,29 +483,30 @@ public final class SkyblockHistoryFeature {
             String roster = text.substring(rosterPrefix.length()).trim();
             for (String rawMember : roster.split(",")) {
                 String playerName = extractPartyUsername(rawMember);
-                if (!playerName.isBlank()) trackPartyMember(playerName, now);
+                if (!playerName.isBlank()) trackPartyMember(playerName, now, true);
             }
             return;
         }
 
-        // Somebody joined a party we were already in.
-        int joinedIndex = lower.indexOf(" joined the party.");
-        if (joinedIndex >= 0) {
-            String playerName = extractPartyUsername(text.substring(0, joinedIndex));
-            if (!playerName.isBlank()) trackPartyMember(playerName, now);
+        // A real join announcement (including Dungeon/Kuudra Party Finder groups)
+        // may display past encounters; other messages may only update membership.
+        Matcher joined = PARTY_MEMBER_JOINED.matcher(text);
+        Matcher finderJoined = FINDER_GROUP_JOINED.matcher(text);
+        boolean partyJoin = joined.matches();
+        boolean finderJoin = !partyJoin && finderJoined.matches();
+        if (partyJoin || finderJoin) {
+            String playerName = extractPartyUsername(partyJoin ? joined.group(1) : finderJoined.group(1));
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.player != null && playerName.equalsIgnoreCase(minecraft.player.getName().getString())) {
+                // Finder announces our own join too; an old party roster is no longer valid.
+                clearCurrentParty();
+            } else if (!playerName.isBlank()) {
+                trackPartyMember(playerName, now, true);
+            }
             return;
         }
 
-        // Party chat is also a strong membership signal and recovers if the
-        // initial roster announcement was missed because of a whatever idk
-        Matcher partyChat = PARTY_CHAT_SENDER.matcher(text);
-        if (partyChat.find()) {
-            trackPartyMember(partyChat.group(1), now);
-            return;
-        }
-
-        // A later party should count as a new encounter, so forget the current roster when
-        // the local player leaves or the party ceases to exist.
+        // A later party should count as a new encounter.
         if (lower.equals("you have left the party.")
                 || lower.equals("you have left the party")
                 || lower.contains("you have been kicked from the party")
@@ -409,18 +514,26 @@ public final class SkyblockHistoryFeature {
                 || lower.contains("the party was disbanded")
                 || lower.contains("the party has been disbanded")
                 || lower.contains("you are not currently in a party")) {
-            currentPartyMembers.clear();
+            clearCurrentParty();
             return;
         }
 
-        // If another member leaves, allow a later rejoin to count as another encounter.
         Matcher memberLeft = PARTY_MEMBER_LEFT.matcher(text);
         if (memberLeft.matches()) {
-            currentPartyMembers.remove(memberLeft.group(1).toLowerCase(Locale.ROOT));
+            String key = memberLeft.group(1).toLowerCase(Locale.ROOT);
+            currentPartyMembers.remove(key);
+            currentPartyPreviews.remove(key);
+            announcedPartyMembers.remove(key);
         }
     }
 
-    private static void trackPartyMember(String playerName, long now) {
+    private static void clearCurrentParty() {
+        currentPartyMembers.clear();
+        currentPartyPreviews.clear();
+        announcedPartyMembers.clear();
+    }
+
+    private static void trackPartyMember(String playerName, long now, boolean showOnJoin) {
         if (playerName == null || playerName.isBlank()) return;
 
         Minecraft minecraft = Minecraft.getInstance();
@@ -428,12 +541,20 @@ public final class SkyblockHistoryFeature {
 
         String key = playerName.toLowerCase(Locale.ROOT);
         if (!currentPartyMembers.add(key)) {
-            // Refresh recency, but do not turn every party-chat message into a new encounter.
+            // A message may have revealed the member before the actual join event.
+            if (showOnJoin && announcedPartyMembers.add(key)) {
+                PreviousEncounter previous = currentPartyPreviews.get(key);
+                if (previous != null && previous.known()) {
+                    showPlayerMemoryLine(playerName, previous, previous.daysSince(now));
+                }
+            }
             PLAYER_MEMORY.observePlayer(playerName, now);
             return;
         }
+        if (showOnJoin) announcedPartyMembers.add(key);
 
         PreviousEncounter previous = PLAYER_MEMORY.recordPartyJoin(playerName, now);
+        currentPartyPreviews.put(key, previous);
         DayStats day = WRAPPED.today();
         day.encounteredPlayers.merge(playerName, 1, Integer::sum);
 
@@ -443,7 +564,7 @@ public final class SkyblockHistoryFeature {
                 day.reunions.merge(playerName, 1, Integer::sum);
                 day.reunionGapDays.merge(playerName, (int) Math.min(Integer.MAX_VALUE, days), Math::max);
             }
-            showPlayerMemoryLine(playerName, previous, days);
+            if (showOnJoin) showPlayerMemoryLine(playerName, previous, days);
         }
         WRAPPED.markDirty();
     }
@@ -461,14 +582,17 @@ public final class SkyblockHistoryFeature {
     }
 
     private static void showPlayerMemoryLine(String playerName, PreviousEncounter previous, long days) {
-        Minecraft minecraft = Minecraft.getInstance();
+        Minecraft.getInstance().player.sendSystemMessage(Component.literal(formatPlayerMemoryLine(playerName, previous, days)));
+    }
+
+    private static String formatPlayerMemoryLine(String playerName, PreviousEncounter previous, long days) {
         StringBuilder line = new StringBuilder("§8↻ §b").append(playerName).append(" §7- ");
         if (previous.dungeonRuns() > 0) line.append(previous.dungeonRuns()).append(" runs together");
         else line.append(previous.encounters()).append(" previous encounters");
         if (!previous.usualClass().equalsIgnoreCase("Unknown")) line.append(" §8| §7usually ").append(previous.usualClass());
         if (days > 0) line.append(" §8| §7last seen ").append(days).append(days == 1 ? " day ago" : " days ago");
 
-        minecraft.execute(() -> minecraft.gui.hud.getChat().addClientSystemMessage(Component.literal(line.toString())));
+        return line.toString();
     }
 
     private static void parsePet(String text) {
@@ -813,7 +937,7 @@ public final class SkyblockHistoryFeature {
         currentKuudraTier = "";
         WRAPPED.markDirty();
     }
-    
+
     private static boolean recordEventInstance(String event, String instanceId) {
         String runtimeKey = event + "|" + instanceId;
         if (!runtimeEventInstances.add(runtimeKey)) return false;
@@ -1057,6 +1181,7 @@ public final class SkyblockHistoryFeature {
     }
 
     private static void onDisconnect() {
+        clearPendingBlockBreaks();
         if (sessionActive) {
             sessionActive = false;
             sessionSeconds = 0L;
@@ -1079,7 +1204,7 @@ public final class SkyblockHistoryFeature {
         lastCompletedSlayer = "";
         lastSlayerCompleteMillis = 0L;
         previousArea = LocationUtils.Island.UNKNOWN;
-        currentPartyMembers.clear();
+        clearCurrentParty();
         WRAPPED.save();
         PLAYER_MEMORY.save();
     }

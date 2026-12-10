@@ -1,6 +1,7 @@
 package com.nico.client.configuration.category;
 
 import com.nico.client.history.WrappedConfig;
+import com.nico.client.dailies.DailyPlannerFeature;
 import com.nico.client.secretTimer.SecretRoomTimerClient;
 import io.github.notenoughupdates.moulconfig.annotations.*;
 import org.lwjgl.glfw.GLFW;
@@ -319,7 +320,7 @@ public final class FeatureOptions {
                 desc = "Remember party/Dungeon encounters locally and show your history when a known player joins.\n"
         )
         @ConfigEditorBoolean
-        public boolean enabled = false;
+        public boolean enabled = true;
     }
 
     public static class SkyblockWrapped {
@@ -337,7 +338,7 @@ public final class FeatureOptions {
                 desc = "Detects when two or more dungeon teammates are in the same room."
         )
         @ConfigEditorBoolean
-        public boolean enabled = false;
+        public boolean enabled = true;
 
         @ConfigOption(
                 name = "Self Title Alert",
@@ -406,7 +407,7 @@ public final class FeatureOptions {
                 desc = "Times your personal full-secret clears per dungeon room and saves PBs."
         )
         @ConfigEditorBoolean
-        public boolean enabled = false;
+        public boolean enabled = true;
 
         @ConfigOption(
                 name = "Show Start Message",
@@ -432,8 +433,8 @@ public final class FeatureOptions {
         @ConfigOption(
                 name = "Only Announce New PBs",
                 desc = "If enabled, only sends a completion message when the time is a new PB."
-                )
-                @ConfigEditorBoolean
+        )
+        @ConfigEditorBoolean
         public boolean onlyAnnounceNewPbs = false;
 
         @ConfigOption(
@@ -458,6 +459,32 @@ public final class FeatureOptions {
         public transient Runnable resetAllPbs = SecretRoomTimerClient::resetAllPbs;
     }
 
+    public static class DailyPlanner {
+        @ConfigOption(name = "Enabled", desc = "Track your personal SkyBlock dailies locally.")
+        @ConfigEditorBoolean
+        public boolean enabled = true;
+
+        @ConfigOption(name = "Auto-complete Dailies", desc = "Watch server chat, titles and completion GUIs. Never performs actions for you.")
+        @ConfigEditorBoolean
+        public boolean autoComplete = true;
+
+        @ConfigOption(name = "Auto-completion Messages", desc = "Show a short confirmation when NSM detects a finished daily.")
+        @ConfigEditorBoolean
+        public boolean announceAutoCompletion = true;
+
+        @ConfigOption(name = "Reset Reminders", desc = "Warn before your selected UTC and Eastern daily resets.")
+        @ConfigEditorBoolean
+        public boolean remindBeforeReset = true;
+
+        @ConfigOption(name = "Reminder Minutes", desc = "Warn this many minutes before a daily reset.")
+        @ConfigEditorSlider(minValue = 1, maxValue = 60, minStep = 1)
+        public int reminderMinutes = 10;
+
+        @ConfigOption(name = "Open Daily Planner", desc = "Open the checklist and choose tracked tasks.")
+        @ConfigEditorButton(buttonText = "Open")
+        public transient Runnable openPlanner = DailyPlannerFeature::openScreen;
+    }
+
     public static class MinionProfitOverlay {
         @ConfigOption(
                 name = "Enabled",
@@ -475,7 +502,7 @@ public final class FeatureOptions {
 
         @ConfigOption(
                 name = "Bazaar Price Mode",
-                desc = "Choose whether profit uses instant-sell or instant-buy Bazaar prices."
+                desc = "Instant Sell is realizable now. Instant Buy is an optimistic benchmark, not an achievable instant sale."
         )
         @ConfigEditorDropdown(
                 values = {
@@ -484,6 +511,13 @@ public final class FeatureOptions {
                 }
         )
         public int bazaarPriceMode = 0;
+
+        @ConfigOption(name = "Bazaar Tax", desc = "Deduct Bazaar sale tax (set your Bazaar Flipper level).")
+        @ConfigEditorDropdown(values = {
+                "1.25% (Default)", "1.125% (Flipper I)",
+                "1.0% (Flipper II)", "0% (Ignore)"
+        })
+        public int bazaarTaxMode = 0;
     }
 
 }

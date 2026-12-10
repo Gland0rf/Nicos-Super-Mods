@@ -8,11 +8,14 @@ import com.nico.client.bloodrush.RouteContext;
 import com.nico.client.bloodrush.RouteEditor;
 import com.nico.client.configuration.NsmConfigManager;
 import com.nico.client.dungeon.DungeonScanner;
+import com.nico.client.dailies.DailyPlannerFeature;
 import com.nico.client.dungeon.DungeonTeammateScanner;
+import com.nico.client.history.SkyblockHistoryFeature;
 import com.nico.client.history.WrappedArchiveScreen;
 import com.nico.client.history.WrappedConfig;
 import com.nico.client.inventoryLayouts.core.InventoryLayoutsFeature;
 import com.nico.client.memleak.MemLeakFeature;
+import com.nico.client.recruit.GuildRecruiter;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -68,7 +71,22 @@ public final class NsmClientCommands {
                         .then(createMemoryNode("memory"))
                         .then(createMemoryNode("memleak"))
                         .then(createWrappedNode())
+                        .then(GuildRecruiter.node())
+                        .then(ClientCommands.literal("dailies").executes(context -> openDailies()))
+                        .then(ClientCommands.literal("daily").executes(context -> openDailies()))
+                        .then(ClientCommands.literal("partymemory").executes(context -> showPartyMemory()))
+                        .then(ClientCommands.literal("pmem").executes(context -> showPartyMemory()))
         );
+    }
+
+    private static int openDailies() {
+        DailyPlannerFeature.openScreen();
+        return 1;
+    }
+
+    private static int showPartyMemory() {
+        SkyblockHistoryFeature.showCurrentPartyMemory();
+        return 1;
     }
 
     // ------------------------------------------------------------

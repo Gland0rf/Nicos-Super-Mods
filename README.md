@@ -48,6 +48,46 @@ The Wiki browser requires an internet connection (duh) and makes requests direct
 
 NSM includes minion output and ROI tools backed by the public Hypixel Skyblock Bazaar API.
 
+### Guild recruit finder
+
+Run `/nsm recruit` to snapshot player names and displayed SkyBlock levels from the current lobby's tab list.
+Results appear in local chat: one short start notice and one colored summary, showing at most five names.
+Hover a name for player statistics or the match count for scan details.
+Use `/nsm recruit results <page>` to see more matches without fetching profiles again.
+The recruiter never sends chat, executes server commands, or invites players.
+Scans run in the background, can be cancelled with `/nsm recruit cancel`, and stop when you leave the world.
+
+Level-only scans use the visible `[level]` text beside each player, including scoreboard team formatting when no custom tab name is supplied.
+Players below your minimum are skipped before any API requests. When all needed levels are visible, level-only scans make no HTTP requests and need no key.
+An API key is required for MP, Catacombs, Slayer, profile mode/Ironman, guild checks, or an API fallback when a required level is missing from the display.
+If a needed API key is not saved, the scan explains how to obtain one from the [Hypixel developer dashboard](https://developer.hypixel.net/).
+Copy the key, then run `/nsm recruit key` to import it from your clipboard. Do not paste it into chat.
+The key is stored as plain text in `config/nicos_super_mods/hypixel-api-key.txt`, separately from other settings.
+It is sent only to Hypixel over HTTPS. `/nsm recruit clearkey` deletes it.
+
+Set minimums with `/nsm recruit filter <filter> <minimum>`:
+
+| Filter | Example | Meaning |
+|---|---|---|
+| `level` | `/nsm recruit filter level 100` | SkyBlock level |
+| `mp` | `/nsm recruit filter mp 500` | Highest recorded Magical Power |
+| `catacombs` | `/nsm recruit filter catacombs 30` | Catacombs level, capped at 50 |
+| `slayer` | `/nsm recruit filter slayer 1m` | Total Slayer XP |
+
+Numbers accept `k`, `m`, and `b`, including `1.5b`. Set a minimum to `0` to disable it.
+Use `/nsm recruit filter guildless true` to require no existing guild, or `false` to skip guild checks.
+Use `/nsm recruit filter mode normal` to select a profile mode (`any`, `normal`, `ironman`, `bingo`, or `island` for Stranded).
+Use `/nsm recruit filter ironman only` for Ironman recruits, `exclude` to hide Ironman profiles, or `any` to allow every mode.
+This changes the same profile-mode filter; all numeric minimums and the guildless setting stay in place.
+Filters combine, persist between launches, and apply to the next scan.
+`/nsm recruit filters` shows them; `/nsm recruit reset` clears them; `/nsm recruit help` lists commands.
+
+Each scan reads fresh tab-list data and fetches only the profiles needed by enabled filters; guild-only checks skip profile requests.
+When a profile is needed, its statistics come from the selected profile; when the API does not identify a selected profile,
+the most recently saved profile is used. Visible levels take priority over API levels. Missing or private data cannot pass an enabled filter that requires it.
+The scan reports missing data and lookup failures, paces requests using Hypixel's rate-limit headers, and stops on authentication errors or throttling.
+Tab-list headers and synthetic NPC entries are ignored; custom player rows are resolved through Mojang's public name service when needed.
+
 ### Lag Monitor
 
 An accurate TPS, Ping and Jitter display which also let's you differentiate between TPS issues, high ping, and a broken connection.
@@ -93,6 +133,8 @@ NSM is client-side, but some features communicate over the network:
 
 - The Wiki browser requests public Wiki and MediaWiki data.
 - Bazaar tools request public Hypixel/Bazaar data through the project's API service.
+- The recruit finder requests profiles or guild membership from Hypixel only when the enabled filters need them,
+  and resolves custom tab-row names through Mojang when an API lookup needs their UUID. API keys are never sent to Mojang.
 - Remote Wiki images are downloaded asynchronously.
 - The lag monitor sends lightweight ping requests over the active Minecraft connection while monitoring a run.
 

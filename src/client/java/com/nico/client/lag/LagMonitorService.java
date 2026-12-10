@@ -24,7 +24,6 @@ public class LagMonitorService {
     private long joinedNanos;
     private long lastTickNanos;
     private int clientTicks;
-    private long lastDebugHeartbeatNanos;
 
     private LagMonitorService() {
     }
@@ -104,7 +103,6 @@ public class LagMonitorService {
 
         dungeonStats = new LagSessionStats(nowNanos);
         dungeonRunActive = true;
-        lastDebugHeartbeatNanos = 0L;
 
         int cachedPing = connectionPingTracker.latest();
         if (cachedPing >= 0) {
@@ -229,11 +227,6 @@ public class LagMonitorService {
         }
 
         snapshot = next;
-
-        if (config.debugLogging && dungeonRunActive
-                && now - lastDebugHeartbeatNanos >= 5_000_000_000L) {
-            lastDebugHeartbeatNanos = now;
-        }
 
         titleNotifier.tick(client, next, config, now);
     }
