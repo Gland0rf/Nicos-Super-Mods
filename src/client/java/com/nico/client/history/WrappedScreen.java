@@ -2,7 +2,6 @@ package com.nico.client.history;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -13,11 +12,11 @@ import org.lwjgl.glfw.GLFW;
 
 import java.awt.*;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.file.Path;
-import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -59,7 +58,7 @@ public final class WrappedScreen extends Screen {
         this.month = month;
         this.snapshot = SkyblockHistoryFeature.snapshot(month);
         this.settings = WrappedConfig.load();
-        this.slides = buildSlides();
+        this.slides = buildSlides(snapshot, settings, SkyblockHistoryFeature.isPartyMemoryEnabled());
         this.slideStartedAt = System.currentTimeMillis();
     }
 
@@ -99,20 +98,19 @@ public final class WrappedScreen extends Screen {
         maybeAutoAdvance(now);
 
         Slide slide = slides.get(slideIndex);
-        renderAnimatedBackground(graphics, slide, now);
+        renderBackground(graphics, slide);
         renderProgress(graphics, now);
-        renderSlide(graphics, slide, now);
+        renderSlide(graphics, slide, now, mouseX, mouseY);
         renderNavigationHint(graphics);
         renderExportFolder(graphics);
 
         super.extractRenderState(graphics, mouseX, mouseY, a);
     }
 
-    private void renderAnimatedBackground(GuiGraphicsExtractor graphics, Slide slide, long now) {
+    private void renderBackground(GuiGraphicsExtractor graphics, Slide slide) {
         int[] palette = PALETTES[Math.floorMod(slide.palette(), PALETTES.length)];
-        double drift = (Math.sin(now / 1700.0 + slideIndex * 0.9) + 1.0) * 0.5;
-        int top = mix(palette[0], palette[1], 0.12 + 0.13 * drift);
-        int bottom = mix(palette[0], palette[1], 0.76 - 0.11 * drift);
+        int top = mix(0xFF10131D, palette[0], 0.30);
+        int bottom = mix(0xFF10131D, palette[1], 0.13);
 
         int strips = Math.max(18, Math.min(48, height / 8));
         for (int i = 0; i < strips; i++) {
@@ -122,19 +120,7 @@ public final class WrappedScreen extends Screen {
             graphics.fill(0, y1, width, y2, mix(top, bottom, t));
         }
 
-        // Slow-moving translucent geometry accents. Should be cheap enough to render each frame.
-        for (int i = 0; i < 9; i++) {
-            double phase = now / (2300.0 + i * 170.0) + i * 1.37 + slideIndex;
-            int w = 26 + (i % 4) * 18;
-            int h = 7 + (i % 3) * 7;
-            int x = (int) ((Math.sin(phase) * 0.5 + 0.5) * (width + 100)) - 50;
-            int y = (int) ((Math.cos(phase * 0.73) * 0.5 + 0.5) * (height + 60)) - 30;
-            int color = withAlpha(i % 2 == 0 ? palette[0] : palette[1], 38 + (i % 3) * 12);
-            graphics.fill(x, y, x + w, y + h, color);
-        }
-
-        // Vignette-ish top/bottom bands for readability
-        graphics.fill(0, 0, width, 32, 0x44000000);
+        graphics.fill(0, 0, width, 3, palette[1]);
         graphics.fill(0, height - 78, width, height, 0x55000000);
     }
 
@@ -167,45 +153,49 @@ public final class WrappedScreen extends Screen {
         }
     }
 
-    private void renderSlide(GuiGraphicsExtractor graphics, Slide slide, long now) {
+    private void renderSlide(GuiGraphicsExtractor graphics, Slide slide, long now, int mouseX, int mouseY) {
         double enter = clamp01((double) (now - slideStartedAt) / ENTER_ANIMATION_MS);
         double eased = 1.0 - Math.pow(1.0 - enter, 3.0);
         int offsetY = (int) ((1.0 - eased) * 22.0);
         int alpha = (int) (255 * Math.min(1.0, enter * 1.35));
 
-        int contentWidth = Math.min(610, Math.max(280, width - 44));
-        int left = (width - contentWidth) / 2;
-        int top = (slide.kind() == SlideKind.TIME ? Math.max(28, height / 2 - 190) : Math.max(42, height / 2 - 142)) + offsetY;
-
-        renderScaledCentered(graphics, slide.kicker().toUpperCase(Locale.ROOT), width / 2, top, 0.95f, withAlpha(0xFFFFFFFF, Math.max(80, alpha * 3 / 4)), true);
-        renderScaledCentered(graphics, slide.title(), width / 2, top + 23, titleScale(slide.title()), withAlpha(0xFFFFFFFF, Math.max(80, alpha * 3 / 4)), true);
-
-        if (!slide.subtitle().isBlank()) {
-            graphics.centeredText(font, slide.subtitle(), width / 2, top + 55, withAlpha(0xFFFFFFFF, Math.max(90, alpha * 4 / 5)));
-        }
-
-        if (slide.kind() == SlideKind.INTRO) {
-            renderIntro(graphics, slide, top + 86, alpha);
+        if (slide.kind() == SlideKind.TIME) {
+            renderTimeSlide(graphics, slide, alpha, mouseX, mouseY);
             return;
         }
 
-        int statTop = top + 78;
-        if (slide.kind() == SlideKind.TIME) {
-            statTop = renderTimeStats(graphics, slide.stats(), left, statTop, contentWidth, alpha);
-            renderHeatmap(graphics, statTop + 10, contentWidth, alpha);
-        } else {
-            renderStatGrid(graphics, slide.stats(), left, statTop, contentWidth, alpha, 8);
+        int contentWidth = Math.min(610, Math.max(1, width - 36));
+        int left = (width - contentWidth) / 2;
+        int top = Math.max(20, height / 2 - 150) + Math.min(7, offsetY);
+        int titleY = slide.kicker().isBlank() ? top : top + 16;
+
+        if (!slide.kicker().isBlank()) {
+            renderScaledCentered(graphics, slide.kicker().toUpperCase(Locale.ROOT), width / 2, top, 0.95f, withAlpha(0xFFFFFFFF, Math.max(80, alpha * 3 / 4)), true);
         }
+        renderScaledCentered(graphics, slide.title(), width / 2, titleY, titleScale(slide.title()), withAlpha(0xFFFFFFFF, Math.max(80, alpha * 3 / 4)), true);
+
+        if (!slide.subtitle().isBlank()) {
+            graphics.centeredText(font, font.plainSubstrByWidth(slide.subtitle(), contentWidth), width / 2, titleY + 27,
+                    withAlpha(0xFFFFFFFF, Math.max(90, alpha * 4 / 5)));
+        }
+
+        if (slide.kind() == SlideKind.INTRO) {
+            renderIntro(graphics, titleY + 43, alpha);
+            return;
+        }
+
+        renderStatGrid(graphics, slide.stats(), left, titleY + (slide.subtitle().isBlank() ? 28 : 43), contentWidth, alpha, 8);
     }
 
-    private void renderIntro(GuiGraphicsExtractor graphics, Slide slide, int y, int alpha) {
+    private void renderIntro(GuiGraphicsExtractor graphics, int y, int alpha) {
         String range = snapshot.start.format(DATE) + "  -  " + snapshot.end.format(DATE);
         graphics.centeredText(font, range, width / 2, y, withAlpha(0xFFDADADA, alpha));
         graphics.centeredText(font, month.format(MONTH) + " in SkyBlock", width / 2, y + 18, withAlpha(0xFFEFEFEF, alpha));
 
-        if (snapshot.playtimeSeconds > 0) {
+        if (settings.enabled && settings.time.enabled && settings.time.playtime && snapshot.playtimeSeconds > 0) {
             renderScaledCentered(graphics, formatDuration(snapshot.playtimeSeconds), width / 2, y + 48, 1.65f, withAlpha(0xFFFFFFFF, alpha), true);
-            graphics.centeredText(font, "tracked playtime", width / 2, y + 68, withAlpha(0xFFEFEFEF, alpha));
+            graphics.centeredText(font, snapshot.legacyPlaytimeSeconds > 0 ? "estimated playtime" : "tracked playtime",
+                    width / 2, y + 68, withAlpha(0xFFEFEFEF, alpha));
         }
     }
 
@@ -216,11 +206,11 @@ public final class WrappedScreen extends Screen {
             return top + 48;
         }
 
-        int columns = contentWidth >= 430 ? 2 : 1;
-        int gap = 8;
+        int columns = shown > 1 ? 2 : 1;
+        int gap = 5;
         int cardWidth = (contentWidth - gap * (columns - 1)) / columns;
-        int cardHeight = 42;
         int rows = (shown + columns - 1) / columns;
+        int cardHeight = Math.max(20, Math.min(42, (height - FOOTER_HEIGHT + 16 - top - (rows - 1) * gap) / rows));
 
         for (int i = 0; i < shown; i++) {
             Stat stat = stats.get(i);
@@ -234,107 +224,75 @@ public final class WrappedScreen extends Screen {
 
             String value = font.plainSubstrByWidth(stat.value(), Math.max(20, cardWidth - 18));
             String label = font.plainSubstrByWidth(stat.label(), Math.max(20, cardWidth - 18));
-            graphics.text(font, value, x + 10, y + 8, withAlpha(0xFFFFFFFF, alpha), true);
-            graphics.text(font, label, x + 10, y + 24, withAlpha(0xFFDADADA, Math.max(75, alpha * 4 / 5)), false);
+            graphics.text(font, value, x + 10, y + Math.max(1, cardHeight / 4 - 3), withAlpha(0xFFFFFFFF, alpha), true);
+            graphics.text(font, label, x + 10, y + cardHeight - 10, withAlpha(0xFFDADADA, Math.max(75, alpha * 4 / 5)), false);
         }
 
         return top + rows * (cardHeight + gap);
     }
 
-    private int renderTimeStats(
-            GuiGraphicsExtractor graphics,
-            List<Stat> stats,
-            int left,
-            int top,
-            int contentWidth,
-            int alpha
-    ) {
-        int shown = Math.min(4, stats.size());
-        if (shown <= 0) return top;
+    private void renderTimeSlide(GuiGraphicsExtractor graphics, Slide slide, int alpha, int mouseX, int mouseY) {
+        int contentWidth = Math.min(540, width - 24);
+        boolean showCalendar = settings.time.daysPlayedHeatmap && !snapshot.playtimeByDay.isEmpty();
+        int left = (width - contentWidth) / 2;
+        int top = Math.max(20, (height - 330) / 2);
+        int bottom = height - FOOTER_HEIGHT + 16;
+        int panelTop = top + 43;
+        int color = withAlpha(0xFFFFFFFF, alpha);
+        renderScaledCentered(graphics, slide.title(), width / 2, top, 1.4f, color, true);
+        graphics.centeredText(font, font.plainSubstrByWidth(slide.subtitle(), contentWidth), width / 2, top + 21, color);
 
-        int columns = contentWidth >= 420 ? shown : contentWidth >= 340 ? Math.min(2, shown) : 1;
-        int gap = 8;
-        int cardWidth = (contentWidth - gap * (columns - 1)) / columns;
-        int cardHeight = 34;
-        int rows = (shown + columns - 1) / columns;
-
-        for (int i = 0; i < shown; i++) {
-            Stat stat = stats.get(i);
-            int column = i % columns;
-            int row = i / columns;
-            int x = left + column * (cardWidth + gap);
-            int y = top + row * (cardHeight + gap);
-
-            graphics.fill(x, y, x + cardWidth, y + cardHeight, withAlpha(0xFF05050A, Math.max(55, alpha / 2)));
-            graphics.fill(x, y, x + 3, y + cardHeight, withAlpha(0xFFFFFFFF, Math.max(80, alpha * 3 / 4)));
-
-            String value = font.plainSubstrByWidth(stat.value(), Math.max(20, cardWidth - 18));
-            String label = font.plainSubstrByWidth(stat.label(), Math.max(20, cardWidth - 18));
-            graphics.text(font, value, x + 10, y + 5, withAlpha(0xFFFFFFFF, alpha), true);
-            graphics.text(font, label, x + 10, y + 19, withAlpha(0xFFDADADA, Math.max(75, alpha * 4 / 5)), false);
+        int statWidth = showCalendar ? Math.min(190, contentWidth * 2 / 5) : Math.min(240, contentWidth);
+        int statLeft = showCalendar ? left : (width - statWidth) / 2;
+        int cardHeight = Math.max(20, Math.min(32, (bottom - panelTop) / Math.max(1, slide.stats().size()) - 3));
+        for (int i = 0; i < slide.stats().size(); i++) {
+            Stat stat = slide.stats().get(i);
+            int y = panelTop + i * (cardHeight + 3);
+            graphics.fill(statLeft, y, statLeft + statWidth, y + cardHeight, 0xC80C1018);
+            graphics.text(font, font.plainSubstrByWidth(stat.value(), statWidth - 12), statLeft + 6, y + 2, color, true);
+            graphics.text(font, font.plainSubstrByWidth(stat.label(), statWidth - 12), statLeft + 6, y + cardHeight - 10,
+                    withAlpha(0xFFB4C0CC, alpha), false);
         }
-
-        return top + rows * (cardHeight + gap);
+        if (showCalendar) {
+            int calendarLeft = slide.stats().isEmpty() ? left : left + statWidth + 12;
+            renderHeatmap(graphics, calendarLeft, left + contentWidth, panelTop, bottom, alpha, mouseX, mouseY);
+        }
     }
 
-    private void renderHeatmap(GuiGraphicsExtractor graphics, int top, int contentWidth, int alpha) {
-        if (!settings.time.daysPlayedHeatmap || snapshot.playtimeByDay.isEmpty()) return;
-
-        LocalDate end = snapshot.end;
-        LocalDate start = snapshot.start.isAfter(end.minusDays(364)) ? snapshot.start : end.minusDays(364);
-        LocalDate gridStart = start.minusDays(start.getDayOfWeek().getValue() - 1L);
-        LocalDate gridEnd = end.plusDays(7L - end.getDayOfWeek().getValue());
-        int weeks = (int) Math.max(1L, ChronoUnit.WEEKS.between(gridStart, gridEnd.plusDays(1)));
+    private void renderHeatmap(GuiGraphicsExtractor graphics, int left, int right, int top, int bottom,
+                               int alpha, int mouseX, int mouseY) {
+        var calendar = WrappedCalendar.of(snapshot.start, snapshot.end, snapshot.playtimeByDay);
+        int center = (left + right) / 2;
         int gap = 2;
-        int labelGap = 6;
-        int labelWidth = Math.max(font.width("Mon"), Math.max(font.width("Wed"), font.width("Fri")));
-
-        int gridTop = top + 32;
-        // All slide content stops before the footer. The time slide uses the remaining
-        // space so day cells can grow without colliding with navigation or export controls.
-        int safeBottom = height - FOOTER_HEIGHT - 8;
-        int maxCellByHeight = Math.max(5, (safeBottom - gridTop - 6 * gap - 6) / 7);
-        int maxCellByWidth = Math.max(5, (contentWidth - labelWidth - labelGap - (weeks - 1) * gap) / Math.max(1, weeks));
-        int cell = Math.max(5, Math.min(24, Math.min(maxCellByHeight, maxCellByWidth)));
-        int gridWidth = weeks * cell + (weeks - 1) * gap;
-        int gridHeight = 7 * cell + 6 * gap;
-        // Center the weekday labels and day grid together as one visual block.
-        int heatmapWidth = labelWidth + labelGap + gridWidth;
-        int heatmapLeft = (width - heatmapWidth) / 2;
-        int left = heatmapLeft + labelWidth + labelGap;
-
-        long max = 1L;
-        int activeDays = 0;
-        long totalDays = ChronoUnit.DAYS.between(start, end) + 1L;
-        for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
-            long seconds = snapshot.playtimeByDay.getOrDefault(day, 0L);
-            if (seconds > 0) activeDays++;
-            max = Math.max(max, seconds);
+        int cellWidth = Math.min(34, (right - left - 12) / 7);
+        int rowHeight = Math.max(9, Math.min(23, (bottom - top - 30) / calendar.rows()));
+        int gridLeft = center - 7 * cellWidth / 2;
+        int gridTop = top + 21;
+        int textColor = withAlpha(0xFFFFFFFF, alpha);
+        graphics.centeredText(font, calendar.activeDays() + " of " + calendar.days().size() + " days with playtime", center, top, textColor);
+        for (int i = 0; i < 7; i++) {
+            graphics.centeredText(font, WrappedCalendar.WEEKDAYS.get(i).substring(0, 1),
+                    gridLeft + i * cellWidth + cellWidth / 2, top + 10, textColor);
         }
-
-        graphics.centeredText(font, "PLAYTIME BY DAY", width / 2, top, withAlpha(0xFFFFFFFF, Math.max(80, alpha * 3 / 4)));
-        graphics.centeredText(font,
-                activeDays + " of " + totalDays + " days played  •  brighter = more playtime",
-                width / 2, top + 12, withAlpha(0xFFE3E3E3, Math.max(75, alpha * 3 / 4)));
-
-        int labelRight = left - labelGap;
-        graphics.text(font, "Mon", labelRight - font.width("Mon"), gridTop + 2, withAlpha(0xFFDADADA, alpha), false);
-        graphics.text(font, "Wed", labelRight - font.width("Wed"), gridTop + 2 * (cell + gap) + 2, withAlpha(0xFFDADADA, alpha), false);
-        graphics.text(font, "Fri", labelRight - font.width("Fri"), gridTop + 4 * (cell + gap) + 2, withAlpha(0xFFDADADA, alpha), false);
-
-        for (LocalDate cursor = start; !cursor.isAfter(end); cursor = cursor.plusDays(1)) {
-            int week = (int) (ChronoUnit.DAYS.between(gridStart, cursor) / 7L);
-            int day = cursor.getDayOfWeek().getValue() - 1;
-            int x = left + week * (cell + gap);
-            int y = gridTop + day * (cell + gap);
-            long seconds = snapshot.playtimeByDay.getOrDefault(cursor, 0L);
-            double intensity = seconds <= 0 ? 0.0 : Math.max(0.18, Math.sqrt((double) seconds / max));
-
-            int color = seconds <= 0
-                    ? withAlpha(0xFF000000, Math.max(42, alpha / 4))
-                    : withAlpha(mix(0xFF2D6134, 0xFFE6FF8A, intensity), Math.max(105, alpha));
-
-            graphics.fill(x, y, x + cell, y + cell, color);
+        for (var day : calendar.days()) {
+            int x = gridLeft + day.column() * cellWidth;
+            int y = gridTop + day.row() * rowHeight;
+            graphics.fill(x, y, x + cellWidth - gap, y + rowHeight - 1, day.color());
+            graphics.centeredText(font, Integer.toString(day.date().getDayOfMonth()), x + (cellWidth - gap) / 2,
+                    y + (rowHeight - 8) / 2, textColor);
+            if (mouseX >= x && mouseX < x + cellWidth - gap && mouseY >= y && mouseY < y + rowHeight - 1) {
+                String label = day.date().format(DATE) + " · " + formatShortDuration(day.seconds());
+                graphics.setTooltipForNextFrame(font, Component.literal(label), mouseX, mouseY);
+            }
+        }
+        int legendY = gridTop + calendar.rows() * rowHeight + 2;
+        int legendWidth = WrappedCalendar.LEGEND.stream().mapToInt(label -> font.width(label) + 12).sum();
+        int x = center - legendWidth / 2;
+        for (int i = 0; i < WrappedCalendar.LEGEND.size(); i++) {
+            String label = WrappedCalendar.LEGEND.get(i);
+            graphics.fill(x, legendY, x + 6, legendY + 6, WrappedCalendar.legendColor(i));
+            graphics.text(font, label, x + 8, legendY - 1, textColor, false);
+            x += font.width(label) + 12;
         }
     }
 
@@ -368,7 +326,7 @@ public final class WrappedScreen extends Screen {
         if (now - slideStartedAt >= AUTO_ADVANCE_MS) setSlide(slideIndex + 1);
     }
 
-    private List<Slide> buildSlides() {
+    static List<Slide> buildSlides(WrappedStore.WrappedSnapshot snapshot, WrappedConfig.Settings settings, boolean memory) {
         List<Slide> result = new ArrayList<>();
         if (!settings.enabled) {
             result.add(new Slide("SKYBLOCK WRAPPED", "Display disabled", "Enable Wrapped in NSM settings.", List.of(), 0, SlideKind.INTRO));
@@ -382,25 +340,33 @@ public final class WrappedScreen extends Screen {
         // TIME
         if (settings.time.enabled) {
             List<Stat> stats = new ArrayList<>();
-            if (settings.time.playtime) stats.add(new Stat("Playtime", formatDuration(snapshot.playtimeSeconds)));
-            if (settings.time.numberOfSessions) stats.add(new Stat("Sessions", formatCount(snapshot.sessions)));
-            if (settings.time.longestSession) stats.add(new Stat("Longest session", formatDuration(snapshot.longestSessionSeconds)));
-            if (settings.time.averageSessionLength) stats.add(new Stat("Average session", formatDuration(snapshot.averageSessionSeconds())));
-            result.add(new Slide("", "Time well spent?", dateRange(), stats, palette++, SlideKind.TIME));
+            String period = dateRange(snapshot);
+            boolean showSessions = settings.time.numberOfSessions || settings.time.longestSession || settings.time.averageSessionLength;
+            if (settings.time.playtime) stats.add(new Stat(playtimeLabel(snapshot), formatDuration(snapshot.playtimeSeconds)));
+            if (snapshot.sessions > 0) {
+                if (settings.time.numberOfSessions) stats.add(new Stat("Recorded sessions", formatCount(snapshot.sessions)));
+                if (settings.time.longestSession) stats.add(new Stat("Longest session", formatShortDuration(snapshot.longestSessionSeconds)));
+                if (settings.time.averageSessionLength) stats.add(new Stat("Average session", formatShortDuration(snapshot.averageSessionSeconds())));
+            } else if (showSessions && snapshot.legacyPlaytimeSeconds > 0) {
+                period = "Session details unavailable for this month";
+            }
+            if (!stats.isEmpty() || settings.time.daysPlayedHeatmap && snapshot.playtimeSeconds > 0
+                    || showSessions && snapshot.legacyPlaytimeSeconds > 0) {
+                result.add(new Slide("", "SkyBlock playtime", period, stats, palette++, SlideKind.TIME));
+            }
         }
 
-        // FINANCIALS
-        if (settings.financials.enabled && (snapshot.coinsEarned > 9 || snapshot.coinsSpent > 0 || snapshot.taxesPaid > 0 || snapshot.biggestPurchase > 0)) {
+        var transactions = snapshot.transactions;
+        if (settings.financials.enabled && transactions.hasActivity()) {
             List<Stat> stats = new ArrayList<>();
-            if (settings.financials.coinsEarned) stats.add(new Stat("Coins earned", formatCoins(snapshot.coinsEarned)));
-            if (settings.financials.coinsSpent) stats.add(new Stat("Coins spent", formatCoins(snapshot.coinsSpent)));
-            if (settings.financials.netCoinChange) stats.add(new Stat("Net coins change", signedCoins(snapshot.netCoins())));
-            if (settings.financials.mostExpensiveBuy && snapshot.biggestPurchase > 0) {
-                stats.add(new Stat("Most expensive buy", formatCoins(snapshot.biggestPurchase) + subjectSuffix(snapshot.biggestPurchaseItem)));
+            if (settings.financials.coinsEarned) stats.add(new Stat("Recorded sale proceeds", formatCoins(transactions.earned)));
+            if (settings.financials.coinsSpent) stats.add(new Stat("Recorded purchase costs", formatCoins(transactions.spent)));
+            if (settings.financials.netCoinChange) stats.add(new Stat("Net from recorded trades", signedCoins(transactions.net())));
+            if (settings.financials.mostExpensiveBuy && transactions.largestBuy.signum() > 0) {
+                stats.add(new Stat("Largest recorded purchase", formatCoins(transactions.largestBuy) + subjectSuffix(transactions.largestBuyItem)));
             }
-            if (settings.financials.taxesPaid) stats.add(new Stat("Taxes / fees paid", formatCoins(snapshot.taxesPaid)));
             if (!stats.isEmpty()) {
-                result.add(new Slide("", "Financials", "Income, spending, and the purchase that hurt most.", stats, palette++, SlideKind.STANDARD));
+                result.add(new Slide("", "Financials", "Sales and purchases detected from transaction messages.", stats, palette++, SlideKind.STANDARD));
             }
         }
 
@@ -408,97 +374,111 @@ public final class WrappedScreen extends Screen {
         if (settings.mostUsed.enabled && (!snapshot.armorSetSeconds.isEmpty() || !snapshot.petSeconds.isEmpty() || !snapshot.itemSeconds.isEmpty())) {
             List<Stat> stats = new ArrayList<>();
             if (settings.mostUsed.armorSet && !snapshot.armorSetSeconds.isEmpty()) {
-                stats.add(usedStat("Armor set", snapshot.armorSetSeconds));
+                stats.add(usedStat("Armor setup", snapshot.armorSetSeconds));
             }
             if (settings.mostUsed.bestFriendPet && !snapshot.petSeconds.isEmpty()) {
-                stats.add(usedStat("Best friend", snapshot.petSeconds));
+                stats.add(usedStat("Most active pet", snapshot.petSeconds));
             }
             if (settings.mostUsed.item && !snapshot.itemSeconds.isEmpty()) {
                 stats.add(usedStat("Most held item", snapshot.itemSeconds));
             }
-            result.add(new Slide("", "Your favorite companions", "The things that spent the most time with you.", stats, palette++, SlideKind.STANDARD));
+            if (!stats.isEmpty()) result.add(new Slide("", "Your favorite companions", "", stats, palette++, SlideKind.STANDARD));
         }
 
-        // DUNGEONS, min 3
-        if (settings.dungeons.enabled && snapshot.dungeonRuns >= 3) {
+        if (settings.dungeons.enabled && (snapshot.dungeonRuns > 0 || snapshot.dungeonDeaths > 0)) {
             List<Stat> stats = new ArrayList<>();
             if (settings.dungeons.runs) stats.add(new Stat("Runs", formatCount(snapshot.dungeonRuns)));
             if (settings.dungeons.failedRuns) stats.add(new Stat("Failed runs", formatCount(snapshot.dungeonFailedRuns)));
             if (settings.dungeons.deaths) stats.add(new Stat("Deaths", formatCount(snapshot.dungeonDeaths)));
-            if (settings.dungeons.mostPlayedFloor) stats.add(new Stat("Most played floor", fallback(snapshot.topInt(snapshot.dungeonFloorRuns))));
+            if (settings.dungeons.mostPlayedFloor && !snapshot.dungeonFloorRuns.isEmpty()) {
+                stats.add(new Stat("Most played floor", snapshot.topInt(snapshot.dungeonFloorRuns)));
+            }
             if (settings.dungeons.fastestRun && snapshot.fastestDungeonSeconds > 0) {
                 stats.add(new Stat("Fastest run", formatShortDuration(snapshot.fastestDungeonSeconds)));
             }
-            if (SkyblockHistoryFeature.isPartyMemoryEnabled()) {
+            if (memory) {
                 if (settings.dungeons.uniquePlayersPlayedWith) stats.add(new Stat("Unique teammates", formatCount(snapshot.dungeonTeammateRuns.size())));
                 if (settings.dungeons.playerPlayedWithMost && !snapshot.dungeonTeammateRuns.isEmpty()) {
                     stats.add(new Stat("Dungeon partner", topWithCount(snapshot.dungeonTeammateRuns)));
                 }
-                if (settings.dungeons.reunion && !snapshot.reunionGapDays.isEmpty()) {
-                    Map.Entry<String, Integer> reunion = snapshot.reunionGapDays.entrySet().stream()
+                if (settings.dungeons.reunion && !snapshot.dungeonReunionGapDays.isEmpty()) {
+                    Map.Entry<String, Integer> reunion = snapshot.dungeonReunionGapDays.entrySet().stream()
                             .max(Map.Entry.comparingByValue()).orElse(null);
                     if (reunion != null) stats.add(new Stat("Reunion", reunion.getKey() + " · " + reunion.getValue() + "d apart"));
                 }
             }
-            result.add(new Slide("", "The Catacombs", "Your dungeon chapter.", stats, palette++, SlideKind.STANDARD));
+            if (!stats.isEmpty()) result.add(new Slide("", "The Catacombs", "", stats, palette++, SlideKind.STANDARD));
         }
 
-        // SLAYERS, min 2
-        if (settings.slayers.enabled && snapshot.slayerBosses >= 2) {
+        if (settings.slayers.enabled && snapshot.slayerBosses > 0) {
             List<Stat> stats = new ArrayList<>();
-            if (settings.slayers.bossesKilled) stats.add(new Stat("Bosses killed", formatCount(snapshot.slayerBosses)));
-            if (settings.slayers.mostPlayedSlayer) stats.add(new Stat("Most played Slayer", fallback(snapshot.topInt(snapshot.slayerBossesByType))));
+            if (settings.slayers.bossesKilled) stats.add(new Stat("Quest completions", formatCount(snapshot.slayerBosses)));
+            if (settings.slayers.mostPlayedSlayer && !snapshot.slayerBossesByType.isEmpty()) {
+                stats.add(new Stat("Most played Slayer", snapshot.topInt(snapshot.slayerBossesByType)));
+            }
             if (settings.slayers.fastestBoss && !snapshot.fastestSlayerMillis.isEmpty()) {
                 Map.Entry<String, Long> fastest = snapshot.fastestSlayerMillis.entrySet().stream()
                         .filter(entry -> entry.getValue() != null && entry.getValue() > 0)
                         .min(Map.Entry.comparingByValue()).orElse(null);
                 if (fastest != null) stats.add(new Stat("Fastest boss", fastest.getKey() + " · " + formatMillis(fastest.getValue())));
             }
-            if (settings.slayers.rngDrops) stats.add(new Stat("RNG drops", formatCount(snapshot.slayerRngDrops)));
-            result.add(new Slide("", "Slayers", "Kill, Summon, Kill, Summon, ...", stats, palette++, SlideKind.STANDARD));
+            if (settings.slayers.rngDrops && snapshot.slayerRngDrops > 0) {
+                stats.add(new Stat("Confirmed RNG drops", formatCount(snapshot.slayerRngDrops)));
+            }
+            if (!stats.isEmpty()) result.add(new Slide("", "Slayers", "", stats, palette++, SlideKind.STANDARD));
         }
 
         // MINING, min 50 ores mined, 1 commission, or forge used
         if (settings.mining.enabled && (sumLong(snapshot.minedResources) >= 50 || snapshot.commissionsCompleted > 0 || snapshot.forgeBusySeconds > 0)) {
             List<Stat> stats = new ArrayList<>();
-            if (settings.mining.mostMinedResource) stats.add(new Stat("Most mined resource", fallback(snapshot.topLong(snapshot.minedResources))));
+            if (settings.mining.mostMinedResource && !snapshot.minedResources.isEmpty()) {
+                stats.add(new Stat("Most mined resource", snapshot.topLong(snapshot.minedResources)));
+            }
             if (settings.mining.commissionsCompleted) stats.add(new Stat("Commissions", formatCount(snapshot.commissionsCompleted)));
-            if (settings.mining.forgeWorkingTime) stats.add(new Stat("Forge working time", formatDuration(snapshot.forgeBusySeconds)));
-            result.add(new Slide("", "Mining", "So much better than farming", stats, palette++, SlideKind.STANDARD));
+            if (settings.mining.forgeWorkingTime && snapshot.forgeBusySeconds > 0) {
+                stats.add(new Stat("Forge working time", formatDuration(snapshot.forgeBusySeconds)));
+            }
+            if (!stats.isEmpty()) result.add(new Slide("", "Mining", "", stats, palette++, SlideKind.STANDARD));
         }
 
         // FARMING, min 100 crops broken, 1 contest, or 1 pest killed
         if (settings.farming.enabled && (snapshot.cropsBroken >= 100 || snapshot.jacobContests > 0 || snapshot.pestsKilled > 0)) {
             List<Stat> stats = new ArrayList<>();
             if (settings.farming.cropsBroken) stats.add(new Stat("Crops broken", formatCount(snapshot.cropsBroken)));
-            if (settings.farming.mostFarmedCrop) stats.add(new Stat("Favorite crop", fallback(snapshot.topLong(snapshot.farmedCrops))));
-            if (settings.farming.jacobContestsEntered) stats.add(new Stat("Jacobs contests", formatCount(snapshot.jacobContests)));
+            String crop = snapshot.farmedCrops.entrySet().stream()
+                    .filter(entry -> entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null && entry.getValue() > 0)
+                    .filter(entry -> !entry.getKey().matches("(?i)\\(?unknown\\)?"))
+                    .max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("");
+            if (settings.farming.mostFarmedCrop && !crop.isBlank()) stats.add(new Stat("Favorite crop", crop));
+            if (settings.farming.jacobContestsEntered) stats.add(new Stat("Jacob's contests", formatCount(snapshot.jacobContests)));
             if (settings.farming.pestsKilled) stats.add(new Stat("Pests cleared", formatCount(snapshot.pestsKilled)));
-            result.add(new Slide("", "Farming", "So much better than mining", stats, palette++, SlideKind.STANDARD));
+            if (!stats.isEmpty()) result.add(new Slide("", "Farming", "", stats, palette++, SlideKind.STANDARD));
         }
 
-        // FISHING, min 60 seconds fishing or 1 sea creature killed
         long fishingSeconds = snapshot.waterFishingSeconds + snapshot.lavaFishingSeconds;
-        if (settings.fishing.enabled && (fishingSeconds >= 60 || snapshot.seaCreaturesKilled > 0)) {
+        if (settings.fishing.enabled && (fishingSeconds > 0 || snapshot.seaCreaturesCaught > 0 || snapshot.fishingDeaths > 0)) {
             List<Stat> stats = new ArrayList<>();
-            if (settings.fishing.preferredWaterOrLava) {
+            if (settings.fishing.preferredWaterOrLava && fishingSeconds > 0) {
                 String preference = snapshot.lavaFishingSeconds > snapshot.waterFishingSeconds ? "Lava" : "Water";
                 long preferred = Math.max(snapshot.lavaFishingSeconds, snapshot.waterFishingSeconds);
-                long percentage = fishingSeconds <= 0 ? 0 : Math.round(preferred * 100.0 / fishingSeconds);
+                long percentage = Math.round(preferred * 100.0 / fishingSeconds);
                 stats.add(new Stat("Preferred fishing", preference + " · " + percentage + "%"));
             }
-            if (settings.fishing.seaCreaturesKilled) stats.add(new Stat("Sea creatures", formatCount(snapshot.seaCreaturesKilled)));
-            if (settings.fishing.rareSeaCreatureCount) stats.add(new Stat("Rare sea creatures", formatCount(snapshot.rareSeaCreatures)));
-            if (settings.fishing.deaths) stats.add(new Stat("Fishing deaths", formatCount(snapshot.fishingDeaths)));
-            result.add(new Slide("", "Fishing", "Do you really enjoy this? " + formatDuration(fishingSeconds) + " with a rod out.", stats, palette++, SlideKind.STANDARD));
+            if (settings.fishing.seaCreaturesCaught) stats.add(new Stat("Sea creatures caught", formatCount(snapshot.seaCreaturesCaught)));
+            if (settings.fishing.rareSeaCreatureCount) stats.add(new Stat("Rare sea creatures caught", formatCount(snapshot.rareSeaCreatures)));
+            if (settings.fishing.deaths) stats.add(new Stat("Deaths to sea creatures", formatCount(snapshot.fishingDeaths)));
+            String subtitle = fishingSeconds > 0 ? formatShortDuration(fishingSeconds) + " with a bobber in water or lava" : "";
+            if (!stats.isEmpty()) result.add(new Slide("", "Fishing", subtitle, stats, palette++, SlideKind.STANDARD));
         }
 
         // FORAGING, min 50 logs broken
         if (settings.foraging.enabled && snapshot.logsBroken >= 50) {
             List<Stat> stats = new ArrayList<>();
             if (settings.foraging.logsBroken) stats.add(new Stat("Logs broken", formatCount(snapshot.logsBroken)));
-            if (settings.foraging.mostChoppedWood) stats.add(new Stat("Most chopped wood", fallback(snapshot.topLong(snapshot.choppedWoods))));
-            result.add(new Slide("", "Foraging", "The axe forgets, but the tree remembers.", stats, palette++, SlideKind.STANDARD));
+            if (settings.foraging.mostChoppedWood && !snapshot.choppedWoods.isEmpty()) {
+                stats.add(new Stat("Most chopped wood", snapshot.topLong(snapshot.choppedWoods)));
+            }
+            if (!stats.isEmpty()) result.add(new Slide("", "Foraging", "", stats, palette++, SlideKind.STANDARD));
         }
 
         // KUUDRA, min 1 run
@@ -506,10 +486,10 @@ public final class WrappedScreen extends Screen {
             List<Stat> stats = new ArrayList<>();
             if (settings.kuudra.runs) stats.add(new Stat("Runs", formatCount(snapshot.kuudraRuns)));
             if (settings.kuudra.failedRuns) stats.add(new Stat("Failed runs", formatCount(snapshot.kuudraFailedRuns)));
-            if (settings.kuudra.favoriteTier && !snapshot.kuudraTierRuns.isEmpty()) stats.add(new Stat("Favorite Tier", fallback(snapshot.topInt(snapshot.kuudraTierRuns))));
-            if (settings.kuudra.fastestRun && snapshot.fastestKuudraSeconds > 0) stats.add(new Stat("Fastest run", formatDuration(snapshot.fastestKuudraSeconds)));
-            if (settings.kuudra.slowestRun && snapshot.slowestKuudraSeconds > 0) stats.add(new Stat("Slowest run", formatDuration(snapshot.slowestKuudraSeconds)));
-            result.add(new Slide("", "Kuudra", "Got a little bored from dungeons?", stats, palette++, SlideKind.STANDARD));
+            if (settings.kuudra.favoriteTier && !snapshot.kuudraTierRuns.isEmpty()) stats.add(new Stat("Most played tier", snapshot.topInt(snapshot.kuudraTierRuns)));
+            if (settings.kuudra.fastestRun && snapshot.fastestKuudraSeconds > 0) stats.add(new Stat("Fastest clear", formatShortDuration(snapshot.fastestKuudraSeconds)));
+            if (settings.kuudra.slowestRun && snapshot.slowestKuudraSeconds > 0) stats.add(new Stat("Slowest clear", formatShortDuration(snapshot.slowestKuudraSeconds)));
+            if (!stats.isEmpty()) result.add(new Slide("", "Kuudra", "", stats, palette++, SlideKind.STANDARD));
         }
 
         // TIMED EVENTS, min 1 participation
@@ -521,28 +501,25 @@ public final class WrappedScreen extends Screen {
                             .thenComparing(Map.Entry::getKey))
                     .limit(8)
                     .map(entry -> new Stat(
-                            entry.getValue() <= 1
-                                    ? "Participated once"
-                                    : "Participated x" + entry.getValue(),
+                            eventCountLabel(entry.getKey()) + " · " + formatCount(entry.getValue()),
                             entry.getKey()
                     ))
                     .toList();
-            result.add(new Slide("", "Events", "The events you participated in", stats, palette++, SlideKind.STANDARD));
+            result.add(new Slide("", "Events", "", stats, palette++, SlideKind.STANDARD));
         }
 
         // RIFT, at least motes spent or earned, or death
         if (settings.rift.enabled && (snapshot.riftMotesEarned > 0 || snapshot.riftMotesSpent > 0 || !snapshot.riftDeathsByCause.isEmpty())) {
             List<Stat> stats = new ArrayList<>();
-            if (settings.rift.motesEarned) stats.add(new Stat("Motes earned", formatCount(snapshot.riftMotesEarned)));
-            if (settings.rift.motesSpent) stats.add(new Stat("Motes spent", formatCount(snapshot.riftMotesSpent)));
+            if (settings.rift.motesEarned && snapshot.riftMotesEarned > 0) stats.add(new Stat("Motes gained", formatCount(snapshot.riftMotesEarned)));
+            if (settings.rift.motesSpent && snapshot.riftMotesSpent > 0) stats.add(new Stat("Motes lost or spent", formatCount(snapshot.riftMotesSpent)));
             if (settings.rift.deathsByMob && !snapshot.riftDeathsByCause.isEmpty()) stats.add(new Stat("Top death cause", topWithCount(snapshot.riftDeathsByCause)));
-            result.add(new Slide("", "The Rift", "Another dimension wont stop you", stats, palette++, SlideKind.STANDARD));
+            if (!stats.isEmpty()) result.add(new Slide("", "The Rift", "", stats, palette++, SlideKind.STANDARD));
         }
 
         // Memory, chat messages
         if (settings.other.enabled) {
             List<Stat> stats = new ArrayList<>();
-            boolean memory = SkyblockHistoryFeature.isPartyMemoryEnabled();
             if (memory && settings.other.uniquePlayersEncountered) stats.add(new Stat("Unique familiar players", formatCount(snapshot.encounterDays.size())));
             if (memory && settings.other.recurringPlayers) {
                 long recurring = snapshot.encounterDays.values().stream().filter(value -> value != null && value >= 2).count();
@@ -567,23 +544,26 @@ public final class WrappedScreen extends Screen {
         }
 
         List<Stat> ending = new ArrayList<>();
-        ending.add(new Stat("Playtime", formatDuration(snapshot.playtimeSeconds)));
-        if (snapshot.coinsEarned > 0 || snapshot.coinsSpent > 0) ending.add(new Stat("Net coins", signedCoins(snapshot.netCoins())));
-        String secondHome = topKnownArea(snapshot.areaSeconds);
-        if (!snapshot.areaSeconds.isEmpty()) ending.add(new Stat("Second home", secondHome));
-        result.add(new Slide("That was your Skyblock!", "See you next time.", dateRange(), ending, palette++, SlideKind.STANDARD));
+        if (settings.time.enabled && settings.time.playtime) ending.add(new Stat(playtimeLabel(snapshot), formatDuration(snapshot.playtimeSeconds)));
+        if (settings.financials.enabled && settings.financials.netCoinChange && transactions.hasActivity()) {
+            ending.add(new Stat("Net from recorded trades", signedCoins(transactions.net())));
+        }
+        String secondHome = snapshot.topLong(snapshot.areaSeconds);
+        if (!secondHome.isBlank()) ending.add(new Stat("Second home", secondHome));
+        result.add(new Slide("That was your Skyblock!", "See you next time.", dateRange(snapshot), ending, palette++, SlideKind.STANDARD));
 
         return result;
     }
 
-    private static String topKnownArea(Map<String, Long> areas) {
-        return areas.entrySet().stream()
-                .filter(entry -> entry.getKey() != null && !entry.getKey().isBlank())
-                .filter(entry -> !entry.getKey().equalsIgnoreCase("(Unknown)"))
-                .filter(entry -> !entry.getKey().equalsIgnoreCase("Unknown"))
-                .max(Map.Entry.comparingByValue())
-                .map(Map.Entry::getKey)
-                .orElse("");
+    private static String eventCountLabel(String event) {
+        return switch (event) {
+            case "Dark Auction" -> "Visits";
+            case "Bingo" -> "Months with profile activity";
+            case "Hoppity's Hunt" -> "SkyBlock years with egg finds";
+            case "Mythological Ritual" -> "SkyBlock years with burrows dug";
+            case "Season of Jerry", "Spooky Festival" -> "SkyBlock years observed";
+            default -> "Event records";
+        };
     }
 
     @Override
@@ -658,7 +638,7 @@ public final class WrappedScreen extends Screen {
 
     private void exportPdf() {
         try {
-            Path exported = WrappedPdfExporter.export(month, snapshot, slides);
+            Path exported = WrappedPdfExporter.export(month, snapshot, slides, settings);
             exportStatus = "Saved: " + exported.getFileName();
         } catch (IOException exception) {
             System.err.println("[NSM Wrapped] Could not export PDF: " + exception.getMessage());
@@ -709,7 +689,11 @@ public final class WrappedScreen extends Screen {
         return 1.45f;
     }
 
-    private String dateRange() {
+    private static String playtimeLabel(WrappedStore.WrappedSnapshot snapshot) {
+        return snapshot.legacyPlaytimeSeconds > 0 ? "Estimated playtime" : "Playtime";
+    }
+
+    private static String dateRange(WrappedStore.WrappedSnapshot snapshot) {
         return snapshot.start.format(DATE) + " - " + snapshot.end.format(DATE);
     }
 
@@ -734,10 +718,6 @@ public final class WrappedScreen extends Screen {
         return total;
     }
 
-    private static String fallback(String value) {
-        return value == null || value.isBlank() ? "Unknown" : value;
-    }
-
     private static String subjectSuffix(String subject) {
         return subject == null || subject.isBlank() ? "" : " · " + subject;
     }
@@ -746,36 +726,34 @@ public final class WrappedScreen extends Screen {
         return String.format(Locale.ROOT, "%,d", value);
     }
 
-    private static String formatCoins(long value) {
-        long abs = Math.abs(value);
-        if (abs >= 1_000_000_000L) return trimDecimal(value / 1_000_000_000L) + "b";
-        if (abs >= 1_000_000L) return trimDecimal(value / 1_000_000L) + "m";
-        if (abs >= 1_000L) return trimDecimal(value / 1_000L) + "k";
-        return formatCount(value);
+    private static String formatCoins(BigDecimal value) {
+        BigDecimal abs = value.abs();
+        if (abs.compareTo(BigDecimal.valueOf(1_000_000_000L)) >= 0) return compactCoins(value, 9) + "b";
+        if (abs.compareTo(BigDecimal.valueOf(1_000_000L)) >= 0) return compactCoins(value, 6) + "m";
+        if (abs.compareTo(BigDecimal.valueOf(1_000L)) >= 0) return compactCoins(value, 3) + "k";
+        return value.stripTrailingZeros().toPlainString();
     }
 
-    private static String signedCoins(long value) {
-        return (value > 0 ? "+" : "") + formatCoins(value);
+    private static String signedCoins(BigDecimal value) {
+        return (value.signum() > 0 ? "+" : "") + formatCoins(value);
     }
 
-    private static String trimDecimal(double value) {
-        double rounded = Math.round(value * 10.0) / 10.0;
-        if (Math.rint(rounded) == rounded) return String.format(Locale.ROOT, "%.0f", rounded);
-        return String.format(Locale.ROOT, "%.1f", rounded);
+    private static String compactCoins(BigDecimal value, int places) {
+        return value.movePointLeft(places).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
-    private static String formatDuration(long seconds) {
-        if (seconds <= 0) return "0m";
+    static String formatDuration(long seconds) {
+        if (seconds <= 0) return "0s";
         long days = seconds / 86_400L;
         long hours = (seconds % 86_400L) / 3_600L;
         long minutes = (seconds % 3_600L) / 60L;
-        if (days > 0) return days + "d " + hours + "h";
+        if (days > 0) return days + "d " + hours + "h " + minutes + "m";
         if (hours > 0) return hours + "h " + minutes + "m";
-        return Math.max(1L, minutes) + "m";
+        return formatShortDuration(seconds);
     }
 
     private static String formatShortDuration(long seconds) {
-        if (seconds <= 0) return "-";
+        if (seconds <= 0) return "0s";
         long minutes = seconds / 60L;
         long remainder = seconds % 60L;
         return minutes > 0 ? minutes + "m " + remainder + "s" : remainder + "s";

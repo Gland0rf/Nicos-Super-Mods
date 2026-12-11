@@ -8,10 +8,8 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,11 +20,6 @@ public final class WrappedPdfExporter {
     private static final DateTimeFormatter FILE_MONTH = DateTimeFormatter.ofPattern("yyyy-MM", Locale.ROOT);
     private static final DateTimeFormatter DISPLAY_MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ROOT);
     private static final DateTimeFormatter DISPLAY_DATE = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH);
-    private static final Path EXPORT_DIR = FabricLoader.getInstance()
-            .getConfigDir()
-            .resolve("nicos_super_mods")
-            .resolve("wrapped_exports");
-
     private static final int PAGE_WIDTH = 842;
     private static final int PAGE_HEIGHT = 595;
 
@@ -35,7 +28,8 @@ public final class WrappedPdfExporter {
     public static Path export(
             YearMonth month,
             WrappedStore.WrappedSnapshot snapshot,
-            List<WrappedScreen.Slide> slides
+            List<WrappedScreen.Slide> slides,
+            WrappedConfig.Settings settings
     ) throws IOException {
         if (month == null) throw new IllegalArgumentException("month");
         if (snapshot == null) throw new IllegalArgumentException("snapshot");
@@ -43,24 +37,25 @@ public final class WrappedPdfExporter {
 
         Path directory = ensureExportDirectory();
         Path output = directory.resolve("skyblock-wrapped-" + month.format(FILE_MONTH) + ".pdf");
-        byte[] pdf = createPdf(month, snapshot, slides);
+        byte[] pdf = createPdf(month, snapshot, slides, settings);
         AtomicFiles.writeAtomically(output, temporary -> Files.write(temporary, pdf));
         return output;
     }
 
     public static Path exportDirectory() {
-        return EXPORT_DIR.toAbsolutePath().normalize();
+        return FabricLoader.getInstance().getConfigDir().resolve("nicos_super_mods")
+                .resolve("wrapped_exports").toAbsolutePath().normalize();
     }
 
     public static Path ensureExportDirectory() throws IOException {
-        Files.createDirectories(EXPORT_DIR);
-        return exportDirectory();
+        return Files.createDirectories(exportDirectory());
     }
 
-    private static byte[] createPdf(
+    static byte[] createPdf(
             YearMonth month,
             WrappedStore.WrappedSnapshot snapshot,
-            List<WrappedScreen.Slide> slides
+            List<WrappedScreen.Slide> slides,
+            WrappedConfig.Settings settings
     ) throws IOException {
         int pageCount = slides.size();
         int firstPageObject = 5;
@@ -76,8 +71,8 @@ public final class WrappedPdfExporter {
             kids.append(firstPageObject + i * 2).append(" 0 R");
         }
         objects.add(bytes("<< /Type /Pages /Kids [" + kids + "] /Count " + pageCount + " >>"));
-        objects.add(bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAsciEncoding >>"));
-        objects.add(bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAsciEncoding >>"));
+        objects.add(bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"));
+        objects.add(bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"));
 
         for (int i = 0; i < pageCount; i++) {
             int pageObject = firstPageObject + i * 2;
@@ -87,7 +82,7 @@ public final class WrappedPdfExporter {
                     + "/Contents " + contentObject + " 0 R >>";
             objects.add(bytes(page));
 
-            byte[] stream = pageStream(month, snapshot, slides.get(i), i + 1, pageCount);
+            byte[] stream = pageStream(month, snapshot, slides.get(i), i + 1, pageCount, settings);
             ByteArrayOutputStream content = new ByteArrayOutputStream();
             write(content, "<< /Length " + stream.length + " >>\nstream\n");
             content.write(stream);
@@ -123,20 +118,21 @@ public final class WrappedPdfExporter {
             WrappedStore.WrappedSnapshot snapshot,
             WrappedScreen.Slide slide,
             int pageNumber,
-            int pageCount
+            int pageCount,
+            WrappedConfig.Settings settings
     ) {
         StringBuilder content = new StringBuilder();
         int[] palette = WrappedScreen.PALETTES[Math.floorMod(slide.palette(), WrappedScreen.PALETTES.length)];
 
-        drawBackground(content, palette, slide.palette() * 31 + pageNumber * 17);
+        drawBackground(content, palette);
         drawProgress(content, pageNumber, pageCount);
         drawHeader(content, slide);
 
         if (slide.kind() == WrappedScreen.SlideKind.INTRO) {
-            drawIntro(content, month, snapshot);
+            drawIntro(content, month, snapshot, settings.enabled && settings.time.enabled && settings.time.playtime);
         } else if (slide.kind() == WrappedScreen.SlideKind.TIME) {
             drawTimeStats(content, slide.stats());
-            drawHeatmap(content, snapshot);
+            if (settings.time.daysPlayedHeatmap) drawHeatmap(content, snapshot);
         } else {
             drawStats(content, slide.stats(), 8);
         }
@@ -146,9 +142,9 @@ public final class WrappedPdfExporter {
         return bytes (content.toString());
     }
 
-    private static void drawBackground(StringBuilder content, int[] palette, int seed) {
-        int top = mix(palette[0], palette[1], 0.20);
-        int bottom = mix(palette[0], palette[1], 0.68);
+    private static void drawBackground(StringBuilder content, int[] palette) {
+        int top = mix(0xFF10131D, palette[0], 0.30);
+        int bottom = mix(0xFF10131D, palette[1], 0.13);
         int strips = 42;
 
         for (int i = 0; i < strips; i++) {
@@ -159,35 +155,8 @@ public final class WrappedPdfExporter {
             drawRect(content, 0, y, PAGE_WIDTH, height, color);
         }
 
-        // Scatter several visible accents across each page. The layout is deterministic for
-        // a given slide, but changes from page to page so exported Wrapped cards do not all
-        // share the same decoration.
-        for (int i = 0; i < 14; i++) {
-            boolean bright = (i & 1) == 0;
-            int base = bright ? palette[1] : palette[0];
-            int accent = mix(base, bright ? 0xFFFFFFFF : 0xFF101018,
-                    0.08 + pseudoRandom(seed, i, 0) * 0.12);
-            double width = 30 + pseudoRandom(seed, i, 1) * 105;
-            double height = 5 + pseudoRandom(seed, i, 2) * 15;
-            double x = 14 + pseudoRandom(seed, i, 3) * (PAGE_WIDTH - width - 28);
-            double y = 58 + pseudoRandom(seed, i, 4) * (PAGE_HEIGHT - height - 116);
-            drawRect(content, x, y, width, height, accent);
-        }
-
-        drawRect(content, 0, PAGE_HEIGHT - 32, PAGE_WIDTH, 32, mix(top, 0xFF000000, 0.52));
-        drawRect(content, 0, 0, PAGE_WIDTH, 54, mix(bottom, 0xFF000000, 0.58));
-    }
-
-    private static double pseudoRandom(int seed, int index, int salt) {
-        long value = Integer.toUnsignedLong(seed);
-        value ^= (long) (index + 1) * 0x9E3779B97F4A7C15L;
-        value ^= (long) (salt + 1) * 0xC2B2AE3D27D4EB4FL;
-        value ^= value >>> 30;
-        value *= 0xBF58476D1CE4E5B9L;
-        value ^= value >>> 27;
-        value *= 0x94D049BB133111EBL;
-        value ^= value >>> 31;
-        return (value >>> 11) * 0x1.0p-53;
+        drawRect(content, 0, PAGE_HEIGHT - 4, PAGE_WIDTH, 4, palette[1]);
+        drawRect(content, 0, 0, PAGE_WIDTH, 48, mix(bottom, 0xFF000000, 0.35));
     }
 
     private static void drawProgress(StringBuilder content, int pageNumber, int pageCount) {
@@ -219,17 +188,17 @@ public final class WrappedPdfExporter {
         }
     }
 
-    private static void drawIntro(StringBuilder content, YearMonth month, WrappedStore.WrappedSnapshot snapshot) {
+    private static void drawIntro(StringBuilder content, YearMonth month, WrappedStore.WrappedSnapshot snapshot, boolean showPlaytime) {
         String range = snapshot.start.format(DISPLAY_DATE) + "  -  " + snapshot.end.format(DISPLAY_DATE);
         drawCenteredText(content, "F1", 13, PAGE_WIDTH / 2, 340, 0.86, 0.86, 0.89, range);
         drawCenteredText(content, "F1", 15, PAGE_WIDTH / 2, 312, 0.94, 0.94, 0.97,
                 month.format(DISPLAY_MONTH) + " in SkyBlock");
 
-        if (snapshot.playtimeSeconds > 0) {
+        if (showPlaytime && snapshot.playtimeSeconds > 0) {
             drawCenteredText(content, "F2", 34, PAGE_WIDTH / 2, 245, 1.0, 1.0, 1.0,
-                    formatDuration(snapshot.playtimeSeconds));
+                    WrappedScreen.formatDuration(snapshot.playtimeSeconds));
             drawCenteredText(content, "F1", 12, PAGE_WIDTH / 2, 220, 0.91, 0.91, 0.94,
-                    "tracked playtime");
+                    snapshot.legacyPlaytimeSeconds > 0 ? "estimated playtime" : "tracked playtime");
         }
     }
 
@@ -238,14 +207,14 @@ public final class WrappedPdfExporter {
         if (shown <= 0) return;
 
         double gap = 12;
-        double sideMargin = 50;
         double cardHeight = 52;
-        double cardWidth = (PAGE_WIDTH - sideMargin * 2 - gap * (shown - 1)) / shown;
+        double cardWidth = Math.min(210, (PAGE_WIDTH - 100 - gap * (shown - 1)) / shown);
+        double left = (PAGE_WIDTH - shown * cardWidth - (shown - 1) * gap) / 2.0;
         double y = 310;
 
         for (int i = 0; i < shown; i++) {
             WrappedScreen.Stat stat = stats.get(i);
-            double x = sideMargin + i * (cardWidth + gap);
+            double x = left + i * (cardWidth + gap);
 
             drawRect(content, x, y, cardWidth, cardHeight, 0xB30A0A10);
             drawRect(content, x, y, 4, cardHeight, 0xFFFFFFFF);
@@ -294,47 +263,29 @@ public final class WrappedPdfExporter {
 
     private static void drawHeatmap(StringBuilder content, WrappedStore.WrappedSnapshot snapshot) {
         if (snapshot.playtimeByDay.isEmpty()) return;
-
-        LocalDate start = snapshot.start;
-        LocalDate end = snapshot.end;
-        LocalDate gridStart = start.minusDays(start.getDayOfWeek().getValue() - 1L);
-        LocalDate gridEnd = end.plusDays(7L - end.getDayOfWeek().getValue());
-        int weeks = (int) Math.max(1L, ChronoUnit.WEEKS.between(gridStart, gridEnd.plusDays(1)));
-
-        long max = 1L;
-        int activeDays = 0;
-        long totalDays = ChronoUnit.DAYS.between(start, end) + 1L;
-        for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
-            long seconds = snapshot.playtimeByDay.getOrDefault(day, 0L);
-            if (seconds > 0) activeDays++;
-            max = Math.max(max, seconds);
+        var calendar = WrappedCalendar.of(snapshot.start, snapshot.end, snapshot.playtimeByDay);
+        double cellWidth = 58;
+        double rowHeight = 24;
+        double left = (PAGE_WIDTH - 7 * cellWidth) / 2;
+        drawCenteredText(content, "F2", 13, PAGE_WIDTH / 2, 280, 1, 1, 1,
+                calendar.activeDays() + " of " + calendar.days().size() + " days with playtime");
+        for (int i = 0; i < 7; i++) {
+            drawCenteredText(content, "F1", 9, left + (i + 0.5) * cellWidth, 256,
+                    0.80, 0.86, 0.91, WrappedCalendar.WEEKDAYS.get(i));
         }
-
-        drawCenteredText(content, "F2", 12, PAGE_WIDTH / 2, 280, 1.0, 1.0, 1.0, "PLAYTIME BY DAY");
-        drawCenteredText(content, "F1", 9, PAGE_WIDTH / 2, 263, 0.88, 0.88, 0.91,
-                activeDays + " of " + totalDays + " days played  -  brighter = more playtime");
-
-        double cell = 24;
-        double gap = 2;
-        double gridWidth = weeks * cell + (weeks - 1) * gap;
-        double gridHeight = 7 * cell + 6 * gap;
-        double left = (PAGE_WIDTH - gridWidth) / 2.0;
-        double bottom = 64;
-
-        drawRect(content, left - 42, bottom - 10, gridWidth + 84, gridHeight + 20, 0xFF111119);
-        drawText(content, "F1", 9, left - 34, bottom + 6 * (cell + gap) + 7, 0.86, 0.86, 0.89, "Mon");
-        drawText(content, "F1", 9, left - 34, bottom + 4 * (cell + gap) + 7, 0.86, 0.86, 0.89, "Wed");
-        drawText(content, "F1", 9, left - 34, bottom + 2 * (cell + gap) + 7, 0.86, 0.86, 0.89, "Fri");
-
-        for (LocalDate cursor = start; !cursor.isAfter(end); cursor = cursor.plusDays(1)) {
-            int week = (int) (ChronoUnit.DAYS.between(gridStart, cursor) / 7L);
-            int day = cursor.getDayOfWeek().getValue() - 1;
-            double x = left + week * (cell + gap);
-            double y = bottom + (6 - day) * (cell + gap);
-            long seconds = snapshot.playtimeByDay.getOrDefault(cursor, 0L);
-            double intensity = seconds <= 0 ? 0.0 : Math.max(0.18, Math.sqrt((double) seconds / max));
-            int color = seconds <= 0 ? 0xFF26242C : mix(0xFF2D6134, 0xFFE6FF8A, intensity);
-            drawRect(content, x, y, cell, cell, color);
+        for (var day : calendar.days()) {
+            double x = left + day.column() * cellWidth;
+            double y = 226 - day.row() * rowHeight;
+            drawRect(content, x + 1, y, cellWidth - 3, rowHeight - 3, day.color());
+            drawCenteredText(content, "F1", 10, x + cellWidth / 2, y + 7, 1, 1, 1,
+                    Integer.toString(day.date().getDayOfMonth()));
+        }
+        double legendY = 218 - (calendar.rows() - 1) * rowHeight - 18;
+        double legendLeft = (PAGE_WIDTH - WrappedCalendar.LEGEND.size() * 57) / 2.0;
+        for (int i = 0; i < WrappedCalendar.LEGEND.size(); i++) {
+            double x = legendLeft + i * 57;
+            drawRect(content, x, legendY, 8, 8, WrappedCalendar.legendColor(i));
+            drawText(content, "F1", 9, x + 12, legendY, 0.86, 0.89, 0.93, WrappedCalendar.LEGEND.get(i));
         }
     }
 

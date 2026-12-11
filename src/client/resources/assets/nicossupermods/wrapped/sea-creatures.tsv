@@ -1,0 +1,115 @@
+# Data from https://github.com/SkyHanniStudios/SkyHanni-REPO/blob/c2a57d27eacf725fd74bfdf5ce38edeecf9c418f/constants/SeaCreatures.json
+# Rare flag, creature name, personal catch announcement (tab separated).
+# MIT License
+# 
+# Copyright (c) 2022 hannibal2
+# 
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+# 
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+# 
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+0	Agarimoo	Your Chumcap Bucket trembles, it's an Agarimoo.
+0	Atoll Croaker	An inquisitive Atoll Croaker takes the bait!
+0	Banshee	The desolate wail of a Banshee breaks the silence.
+0	Bayou Sludge	A swampy mass of slime emerges, the Bayou Sludge!
+0	Bloated Mithril Grubber	A leech of the mines surfaces... you've caught a Bloated Mithril Grubber.
+0	Blue Shark	You spot a fin as blue as the water it came from, it's a Blue Shark.
+0	Bogged	You've hooked a Bogged!
+0	Brineling	A Brineling interrupts you with a stream of bubbles!
+0	Catfish	Huh? A Catfish!
+0	Deep Sea Protector	You have awoken the Deep Sea Protector, prepare for a battle!
+0	Drowned Captain	A Drowned Captain takes hold of your bobber!
+0	Dumpster Diver	A Dumpster Diver has emerged from the swamp!
+0	Ent	You've hooked an Ent, as ancient as the forest itself.
+0	Fire Eel	A Fire Eel slithers out from the depths.
+0	Fireproof Witch	Trouble's brewing, it's a Fireproof Witch!
+0	Flaming Worm	A Flaming Worm surfaces from the depths!
+0	Fried Chicken	Smells of burning. Must be a Fried Chicken.
+0	Frog Man	Is it a frog? Is it a man? Well, yes, sorta, IT'S FROG MAN!!!!!!
+0	Frosty	It's a snowman! He looks harmless.
+0	Frozen Steve	Frozen Steve fell into the pond long ago, never to resurface...until now!
+0	gorF	What even is that?! A... gorF?
+0	Grinch	The Grinch stole Jerry's Gifts...get them back!
+0	Guardian Defender	You've discovered a Guardian Defender of the sea.
+0	Haggard	A Haggard stumbles to the shore, ready for a fight!
+0	Inkling	You get an inkling that you've caught... an Inkling!
+0	Jumpin' Jack	Watch out! It's Jumpin' Jack.
+0	Large Mithril Grubber	A leech of the mines surfaces... you've caught a Large Mithril Grubber.
+0	Lava Blaze	A Lava Blaze has surfaced from the depths!
+0	Lava Flame	A Lava Flame flies out from beneath the lava.
+0	Lava Leech	A small but fearsome Lava Leech emerges.
+0	Lava Pigman	A Lava Pigman arose from the depths!
+0	Lotus Guardian	A Lotus Guardian emerges, ready to protect the Atoll.
+0	Magma Pillar	A Magma Pillar rises from the lava.
+0	Magma Slug	From beneath the lava appears a Magma Slug.
+0	Manta Ray	A majestic creature rises from the water. It's a Manta Ray.
+0	Medium Mithril Grubber	A leech of the mines surfaces... you've caught a Medium Mithril Grubber.
+0	Moogma	You hear a faint Moo from the lava... A Moogma appears.
+0	Night Squid	Pitch darkness reveals a Night Squid.
+0	Nightmare	You hear trotting from beneath the waves, you caught a Nightmare.
+0	Nurse Shark	A tiny fin emerges from the water, you've caught a Nurse Shark.
+0	Nutcracker	You found a forgotten Nutcracker laying beneath the ice.
+0	Oasis Rabbit	An Oasis Rabbit appears from the water.
+0	Oasis Sheep	An Oasis Sheep appears from the water.
+0	Poisoned Water Worm	A Poisoned Water Worm surfaces!
+0	Pyroclastic Worm	You feel the heat radiating as a Pyroclastic Worm surfaces.
+0	Rider of the Deep	The Rider of the Deep has emerged.
+0	Scarecrow	Phew! It's only a Scarecrow.
+0	Sea Archer	You reeled in a Sea Archer.
+0	Sea Guardian	You stumbled upon a Sea Guardian.
+0	Sea Leech	Gross! A Sea Leech!
+0	Sea Walker	You caught a Sea Walker.
+0	Sea Witch	It looks like you've disrupted the Sea Witch's brewing session. Watch out, she's furious!
+0	Small Mithril Grubber	A leech of the mines surfaces... you've caught a Mithril Grubber.
+0	Snapping Turtle	A Snapping Turtle is coming your way, and it's ANGRY!
+0	Sprawl	A Sprawl emerges from the blue, and it's looking for you!
+0	Squid	A Squid appeared.
+0	Stridersurfer	You caught a Stridersurfer.
+0	Tadgang	A gang of Liltads!
+0	Taurus	Taurus and his steed emerge.
+0	Tiger Shark	A striped beast bounds from the depths, the wild Tiger Shark!
+0	Torrid	The laughter of a Torrid echoes through the air.
+0	Trash Gobbler	The Trash Gobbler is hungry for you!
+0	Volcanic Snail	You feel a burning sensation as you reel in a Volcanic Snail!
+0	Water Worm	A Water Worm surfaces!
+0	Werewolf	It must be a full moon, a Werewolf appears.
+0	Wetwing	Look! A Wetwing emerges!
+1	Abyssal Miner	An Abyssal Miner breaks out of the water!
+1	Alligator	A long snout breaks the surface of the water. It's an Alligator!
+1	Blue Ringed Octopus	A garish set of tentacles arise. It's a Blue Ringed Octopus!
+1	Carrot King	Is this even a fish? It's the Carrot King!
+1	Fiery Scuttler	A Fiery Scuttler inconspicuously waddles up to you, friends in tow.
+1	Frog Prince	Bow down before the Frog Prince... or pay the hefty price!
+1	Giant Isopod	A Giant Isopod was dredged up from the depths!
+1	Great White Shark	Hide no longer, a Great White Shark has tracked your scent and thirsts for your blood!
+1	Grim Reaper	This can't be! The manifestation of death himself!
+1	Lord Jawbus	You have angered a legendary creature... Lord Jawbus has arrived.
+1	Nessie	You've caused a disturbance in the loch. Could it be... Nessie?
+1	Phantom Fisher	The spirit of a long lost Phantom Fisher has come to haunt you.
+1	Phlhlegblast	
+1	Plhlegblast	WOAH! A Plhlegblast appeared.
+1	Puddle Jumper	A Puddle Jumper is preparing for liftoff—cast your rod into it and hold on tight!
+1	Ragnarok	The sky darkens and the air thickens. The end times are upon us: Ragnarok is here.
+1	Reindrake	A Reindrake forms from the depths.
+1	Sea Emperor	
+1	Silkbreeze	Something zips through the air - it's a Silkbreeze!
+1	The Loch Emperor	The Loch Emperor arises from the depths.
+1	The Sea Emperor	
+1	Thunder	You hear a massive rumble as Thunder emerges.
+1	Titanoboa	A massive Titanoboa surfaces. Its body stretches as far as the eye can see.
+1	Water Hydra	The Water Hydra has come to test your strength.
+1	Wiki Tiki	The water bubbles and froths. A massive form emerges- you have disturbed the Wiki Tiki! You shall pay the price.
+1	Yeti	What is this creature!?

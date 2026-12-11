@@ -43,7 +43,6 @@ public final class DungeonRunPacketDetector {
         if (startMarker) {
             if (LocationUtils.isInSkyblock()) {
                 service.onDungeonRunStart();
-                SkyblockHistoryFeature.onDungeonRunStart();
             }
             return;
         }
@@ -55,7 +54,6 @@ public final class DungeonRunPacketDetector {
         if (mortDungeonStart) {
             if (!service.isDungeonRunActive()) {
                 service.onDungeonRunStart();
-                SkyblockHistoryFeature.onDungeonRunStart();
             }
             return;
         }
@@ -66,8 +64,6 @@ public final class DungeonRunPacketDetector {
 
         if (endMarker) {
             service.onDungeonRunEnd(minecraft);
-            boolean failed = text.equals("defeat") || text.equals("defeat!");
-            SkyblockHistoryFeature.onDungeonRunEnd(failed);
         }
     }
 

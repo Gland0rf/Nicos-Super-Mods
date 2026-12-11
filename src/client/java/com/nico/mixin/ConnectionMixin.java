@@ -33,7 +33,7 @@ public abstract class ConnectionMixin {
         }
 
         if (packet instanceof ServerboundChatPacket) {
-            SkyblockHistoryFeature.onOutgoingChat();
+            runOnClientThread(SkyblockHistoryFeature::onOutgoingChat);
         }
 
         if (packet instanceof ServerboundPlayerActionPacket actionPacket
@@ -66,6 +66,13 @@ public abstract class ConnectionMixin {
         }
 
         runOnClientThread(() -> {
+            if (packet instanceof ClientboundSystemChatPacket chat && !chat.overlay()) {
+                SkyblockHistoryFeature.onServerChat(chat.content());
+            } else if (packet instanceof ClientboundBlockUpdatePacket update) {
+                SkyblockHistoryFeature.onServerBlockUpdate(update.getPos(), update.getBlockState());
+            } else if (packet instanceof ClientboundSectionBlocksUpdatePacket updates) {
+                updates.runUpdates(SkyblockHistoryFeature::onServerBlockUpdate);
+            }
             DungeonRunPacketDetector.handle(packet);
 
             if (packet instanceof ClientboundSystemChatPacket

@@ -8,20 +8,25 @@ import com.nico.client.history.PlayerMemoryStore.PlayerMemory;
 import com.nico.client.history.PlayerMemoryStore.PreviousEncounter;
 import com.nico.client.history.WrappedStore.DayStats;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Objective;
+import net.minecraft.world.scores.PlayerScoreEntry;
 
 import java.time.Instant;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.List;
@@ -49,21 +54,10 @@ public final class SkyblockHistoryFeature {
             "(?i)^(?:\\[[^]]+]\\s*)?([A-Za-z0-9_]{1,16})\\s+(?:left the party\\.?|has left the party\\.?|has been removed from the party\\.?|was removed from your party.*|was kicked from the party.*|has been kicked from the party.*)$"
     );
 
-    private static final Pattern COINS = Pattern.compile("(?i)([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*([kmbt])?\\s+coins?");
-    private static final Pattern PURSE = Pattern.compile("(?i)\\b(?:purse|piggy)\\s*:\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*([kmbt])?");
-    private static final Pattern MOTES = Pattern.compile("(?i)\\bmotes?\\s*:?\\s*([0-9][0-9,]*)");
-    private static final Pattern PET = Pattern.compile(
-            "(?i)(?:you summoned your|autopet equipped your|you equipped your)\\s+(?:\\[lvl\\s+\\d+])?\\s*(.+?)(?:!|\\.)?$"
-    );
-    private static final Pattern DUNGEON_FLOOR = Pattern.compile(
-            "(?i)(?:\\(([FM]\\d+)\\)|\\bfloor\\s+([IVXLCDM]+|[FM]\\d+))"
-    );
+    private static final Pattern PET_TAB = Pattern.compile("(?i)^(?:pet:\\s*)?\\[lvl [0-9,]+] (.+)$");
+    private static final Pattern PET_EQUIP = Pattern.compile("(?i)^(?:you summoned your|autopet equipped your) (.+?)!(?: view rule(?: \\(\\d+\\))?)?$");
+    private static final Pattern DEATH = Pattern.compile("(?i)^☠ (you|[a-z0-9_]{1,16}) (.+)$");
 
-    private static final Map<String, String> ROMAN_FLOORS = Map.ofEntries(
-            Map.entry("I", "F1"), Map.entry("II", "F2"), Map.entry("III", "F3"),
-            Map.entry("IV", "F4"), Map.entry("V", "F5"), Map.entry("VI", "F6"),
-            Map.entry("VII", "F7")
-    );
 
     private static final Set<String> CROP_BLOCKS = Set.of(
             "wheat", "carrots", "potatoes", "nether_wart", "cocoa", "cactus",
@@ -78,38 +72,32 @@ public final class SkyblockHistoryFeature {
     private static boolean initialized;
     private static int tickCounter;
     private static int saveCounter;
-    private static boolean sessionActive;
-    private static long sessionSeconds;
+    private static final WrappedPlaytime PLAYTIME = new WrappedPlaytime();
+    private static final WrappedSlayer SLAYER = new WrappedSlayer();
+    private static final WrappedFishing FISHING = new WrappedFishing();
+    private static final Map<BlockPos, PendingHarvest> PENDING_HARVESTS = new HashMap<>();
+    private record PendingHarvest(BlockState state, LocationUtils.Island area, long time) { }
+    private static long lastActivitySecond = Long.MIN_VALUE;
     private static String currentPet = "";
+    private static long lastPetMessage;
+    private static ClientLevel observedLevel;
+    private static String observedLobbyId;
     private static LocationUtils.Island previousArea = LocationUtils.Island.UNKNOWN;
 
     private static long dungeonStartMillis;
-    private static String dungeonFloor = "Unknown";
+    private static String dungeonFloor = "";
+    private static long dungeonElapsed;
+    private static boolean dungeonFinished;
     private static final Set<String> dungeonTeammates = new LinkedHashSet<>();
+    private static final Map<String, Integer> dungeonReunions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private static final Set<String> currentPartyMembers = new HashSet<>();
 
-    private static String currentSlayer = "";
-    private static long slayerBossStartMillis;
-    private static long lastSlayerCompleteMillis;
-    private static String lastCompletedSlayer = "";
 
-    private static long kuudraStartMillis;
     private static String currentKuudraTier = "";
-
-    private static int lastObservedPestCount = -1;
-
+    private static long kuudraElapsed;
+    private static boolean kuudraResultSeen;
+    private static long jacobContestEndedAt = -1;
     private static long currentMotes = -1L;
-
-    private static final long PURSE_IGNORE_WINDOW_MILLIS = 3_000L;
-    private static long lastObservedPurse = -1L;
-    private static boolean purseTrackingSeen;
-    private static long pendingIgnoredPurseAmount;
-    private static int pendingIgnoredPurseDirection;
-    private static long pendingIgnoredPurseUntilMillis;
-    private static long lastPurseDeltaAmount;
-    private static int lastPurseDeltaDirection;
-    private static long lastPurseDeltaMillis;
-    private static boolean lastPurseDeltaCounted;
 
     private static final Set<String> runtimeEventInstances = new HashSet<>();
 
@@ -120,7 +108,6 @@ public final class SkyblockHistoryFeature {
 
         WrappedConfig.ensureExists();
         ClientTickEvents.END_CLIENT_TICK.register(client -> tick(client));
-        ClientReceiveMessageEvents.GAME.register((message, overlay) -> onGameMessage(message));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> onDisconnect());
 
         initialized = true;
@@ -153,66 +140,73 @@ public final class SkyblockHistoryFeature {
         WRAPPED.markDirty();
     }
 
-    public static void onHudText(String rawText) {
-        if (!tracking() || rawText == null || rawText.isBlank()) return;
-        Matcher matcher = PURSE.matcher(clean(rawText));
-        if (!matcher.find()) return;
-
-        long purse = parseCompactNumber(matcher.group(1), matcher.group(2));
-        observePurse(purse, System.currentTimeMillis());
-    }
-
     public static void onBlockBreakAttempt(BlockPos pos) {
         if (!tracking() || pos == null) return;
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null) return;
+        var area = LocationUtils.getCurrentArea();
+        var state = minecraft.level.getBlockState(pos);
+        if (state.isAir()) return;
+        long now = System.currentTimeMillis();
+        PENDING_HARVESTS.values().removeIf(pending -> now - pending.time() > 5_000);
+        PENDING_HARVESTS.put(pos.immutable(), new PendingHarvest(state, area, now));
+    }
 
-        String block = BuiltInRegistries.BLOCK.getKey(minecraft.level.getBlockState(pos).getBlock()).getPath();
-        if (block == null || block.isBlank()) return;
+    public static void onServerBlockUpdate(BlockPos pos, BlockState replacement) {
+        PendingHarvest pending = PENDING_HARVESTS.get(pos);
+        if (pending == null) return;
+        if (pending.state().getBlock() == replacement.getBlock() && cropAge(replacement) >= cropAge(pending.state())) return;
+        PENDING_HARVESTS.remove(pos);
+        if (!tracking() || System.currentTimeMillis() - pending.time() > 5_000) return;
+        Minecraft minecraft = Minecraft.getInstance();
+        String block = BuiltInRegistries.BLOCK.getKey(pending.state().getBlock()).getPath();
 
-        DayStats day = WRAPPED.today();
-        LocationUtils.Island area = LocationUtils.getCurrentArea();
+        LocationUtils.Island area = pending.area();
+        if (area != LocationUtils.getCurrentArea()) return;
 
         String crop = cropName(block, minecraft);
         if (crop != null && (area == LocationUtils.Island.GARDEN || area == LocationUtils.Island.FARMING_ISLAND)) {
+            DayStats day = WRAPPED.today();
             day.cropsBroken++;
             day.farmedCrops.merge(crop, 1L, Long::sum);
         }
 
         String wood = woodName(block, area);
         if (wood != null && (area == LocationUtils.Island.THE_PARK || area == LocationUtils.Island.GALATEA || area == LocationUtils.Island.THORRUS_CANYON)) {
+            DayStats day = WRAPPED.today();
             day.logsBroken++;
             day.choppedWoods.merge(wood, 1L, Long::sum);
         }
 
         if (MINING_AREAS.contains(area.displayName)) {
             String resource = miningResourceName(block);
-            if (resource != null) day.minedResources.merge(resource, 1L, Long::sum);
+            if (resource != null) WRAPPED.today().minedResources.merge(resource, 1L, Long::sum);
         }
-        WRAPPED.markDirty();
     }
 
-    /** Called by DungeonRunPacketDetector so title-based end markers are captured too */
-    public static void onDungeonRunStart() {
-        if (!tracking() || dungeonStartMillis > 0) return;
+    private static int cropAge(BlockState state) {
+        for (var property : state.getProperties()) {
+            if (property.getName().equals("age") && state.getValue(property) instanceof Integer age) return age;
+        }
+        return -1;
+    }
+
+    private static void startDungeon(Minecraft minecraft) {
+        if (dungeonFinished || dungeonStartMillis > 0) return;
         dungeonStartMillis = System.currentTimeMillis();
-        dungeonFloor = "Unknown";
         dungeonTeammates.clear();
-        sampleDungeonPlayers(Minecraft.getInstance());
+        dungeonReunions.clear();
+        sampleDungeonPlayers(minecraft);
     }
 
-    /** Called once per logical run */
-    public static void onDungeonRunEnd(boolean failed) {
-        if (dungeonStartMillis <= 0) return;
+    private static void finishDungeon(boolean failed) {
+        if (dungeonStartMillis <= 0 && (dungeonFloor.isBlank() || dungeonElapsed <= 0)) return;
 
         long now = System.currentTimeMillis();
-        long durationSeconds = Math.max(1L, (now - dungeonStartMillis) / 1000L);
         DayStats day = WRAPPED.today();
-        day.dungeonRuns++;
-        if (failed) day.dungeonFailedRuns++;
-        day.fastestDungeonSeconds = minPositive(day.fastestDungeonSeconds, durationSeconds);
-        day.slowestDungeonSeconds = Math.max(day.slowestDungeonSeconds, durationSeconds);
-        day.dungeonFloorRuns.merge(dungeonFloor, 1, Integer::sum);
+        day.confirmedDungeonRuns++;
+        if (failed) day.confirmedDungeonFailedRuns++;
+        if (!failed && dungeonElapsed > 0) day.bestDungeonClearSeconds = minPositive(day.bestDungeonClearSeconds, dungeonElapsed);
+        if (!dungeonFloor.isBlank()) day.confirmedDungeonFloors.merge(dungeonFloor, 1, Integer::sum);
 
         if (partyMemoryEnabled()) {
             Minecraft minecraft = Minecraft.getInstance();
@@ -220,37 +214,58 @@ public final class SkyblockHistoryFeature {
             for (String teammate : dungeonTeammates) {
                 if (teammate.equalsIgnoreCase(self)) continue;
                 day.dungeonTeammateRuns.merge(teammate, 1, Integer::sum);
-                day.encounteredPlayers.merge(teammate, 1, Integer::sum);
+                Integer reunion = dungeonReunions.get(teammate);
+                if (reunion != null) day.dungeonReunionGapDays.merge(teammate, reunion, Math::max);
             }
             PLAYER_MEMORY.recordDungeonRun(dungeonTeammates, now);
         }
         WRAPPED.markDirty();
 
         dungeonStartMillis = 0L;
-        dungeonFloor = "Unknown";
+        dungeonFloor = "";
+        dungeonElapsed = 0;
+        dungeonFinished = true;
         dungeonTeammates.clear();
+        dungeonReunions.clear();
     }
 
     public static void onTitle(Component component) {
-        if (!tracking() || component == null || LocationUtils.getCurrentArea() != LocationUtils.Island.KUUDRA) return;
+        Minecraft minecraft = Minecraft.getInstance();
+        Objective sidebar = skyblockSidebar(minecraft);
+        if (sidebar == null || component == null) return;
+        observeWorld(minecraft);
         String text = clean(component.getString()).toLowerCase(Locale.ROOT);
-        if (text.equals("victory") || text.equals("victory!")) finishKuudra(false);
-        else if (text.equals("defeat") || text.equals("defeat!")) finishKuudra(true);
+        boolean failed = text.equals("defeat") || text.equals("defeat!");
+        if (!failed && !text.equals("victory") && !text.equals("victory!")) return;
+        observeRunSidebar(sidebarLines(minecraft, sidebar));
+        if (!currentKuudraTier.isBlank()) {
+            if (failed) finishKuudra(true);
+        } else {
+            finishDungeon(failed);
+        }
     }
 
     private static void tick(Minecraft minecraft) {
-        tickCounter++;
-        if (tickCounter % 20 != 0) return;
-
-        boolean isInSkyblock = LocationUtils.isInSkyblock() && minecraft.player != null && minecraft.level != null;
-        if (isInSkyblock) {
-            if (!sessionActive) startSession();
-            sampleSecond(minecraft);
-        } else if (sessionActive) {
-            sessionActive = false;
-            sessionSeconds = 0L;
-            previousArea = LocationUtils.Island.UNKNOWN;
+        observeWorld(minecraft);
+        long now = System.currentTimeMillis();
+        long second = now / 1_000;
+        Objective sidebar = skyblockSidebar(minecraft);
+        PLAYTIME.sample(second, sidebar != null, ZoneId.systemDefault(), (date, session, seconds) ->
+                WRAPPED.day(date).playtimeBySession.merge(session, seconds, Long::sum));
+        if (sidebar != null) {
+            List<String> lines = sidebarLines(minecraft, sidebar);
+            SLAYER.observeSidebar(lines, now);
+            observeRunSidebar(lines);
+            if (lastActivitySecond != second) {
+                sampleSecond(minecraft, now);
+                sampleMotes(lines);
+                lastActivitySecond = second;
+            }
+        } else if (lastActivitySecond != Long.MIN_VALUE) {
+            clearObservedActivity();
         }
+
+        if (++tickCounter % 20 != 0) return;
 
         saveCounter++;
         if (saveCounter >= 30) {
@@ -260,21 +275,48 @@ public final class SkyblockHistoryFeature {
         }
     }
 
-    private static void startSession() {
-        sessionActive = true;
-        sessionSeconds = 0L;
-        previousArea = LocationUtils.Island.UNKNOWN;
-        DayStats day = WRAPPED.today();
-        day.sessions++;
-        WRAPPED.markDirty();
+    private static void observeWorld(Minecraft minecraft) {
+        String lobbyId = LocationUtils.getLobbyId();
+        if (lobbyId != null && lobbyId.isBlank()) lobbyId = null;
+        boolean levelChanged = minecraft.level != observedLevel;
+        boolean lobbyChanged = lobbyId != null && observedLobbyId != null && !lobbyId.equals(observedLobbyId);
+        if (levelChanged || lobbyId != null) observedLobbyId = lobbyId;
+        if (!levelChanged && !lobbyChanged) return;
+        observedLevel = minecraft.level;
+        PLAYTIME.worldChanged();
+        clearObservedActivity();
+        resetRuns();
     }
 
-    private static void sampleSecond(Minecraft minecraft) {
-        DayStats day = WRAPPED.today();
-        sessionSeconds++;
-        day.playtimeSeconds++;
-        day.longestSessionSeconds = Math.max(day.longestSessionSeconds, sessionSeconds);
+    private static void observeRunSidebar(List<String> lines) {
+        String floor = WrappedSignals.dungeonFloor(lines);
+        if (!floor.isBlank() && !dungeonFinished) {
+            dungeonFloor = floor;
+            dungeonElapsed = Math.max(dungeonElapsed, WrappedSignals.elapsedSeconds(lines));
+        }
+        String tier = WrappedSignals.kuudraTier(lines);
+        if (!tier.isBlank()) {
+            currentKuudraTier = tier;
+            kuudraElapsed = Math.max(kuudraElapsed, WrappedSignals.elapsedSeconds(lines));
+        }
+    }
 
+    private static Objective skyblockSidebar(Minecraft minecraft) {
+        if (minecraft.player == null || minecraft.level == null) return null;
+        var sidebar = minecraft.level.getScoreboard().getDisplayObjective(DisplaySlot.SIDEBAR);
+        return sidebar != null && sidebar.getName().equals("SBScoreboard") ? sidebar : null;
+    }
+
+    private static List<String> sidebarLines(Minecraft minecraft, Objective objective) {
+        var scoreboard = minecraft.level.getScoreboard();
+        return scoreboard.listPlayerScores(objective).stream()
+                .sorted(Comparator.comparingInt(PlayerScoreEntry::value).reversed())
+                .map(score -> PlayerTeam.formatNameForTeam(scoreboard.getPlayersTeam(score.owner()), score.ownerName()).getString())
+                .map(SkyblockHistoryFeature::clean).toList();
+    }
+
+    private static void sampleSecond(Minecraft minecraft, long now) {
+        DayStats day = WRAPPED.today();
         LocationUtils.Island area = LocationUtils.getCurrentArea();
         if (area != LocationUtils.Island.UNKNOWN && area != LocationUtils.Island.SINGLE_PLAYER) {
             day.areaSeconds.merge(area.displayName, 1L, Long::sum);
@@ -282,19 +324,23 @@ public final class SkyblockHistoryFeature {
         observeAreaTransition(area);
 
         ItemStack held = minecraft.player.getMainHandItem();
-        String heldName = itemName(held);
-        if (!heldName.isBlank()) day.itemSeconds.merge(heldName, 1L, Long::sum);
+        String heldName = companionItemName(held);
+        if (!heldName.isBlank()) day.observedItemSeconds.merge(heldName, 1L, Long::sum);
 
         String armor = armorSetName(minecraft.player);
-        if (!armor.isBlank()) day.armorSetSeconds.merge(armor, 1L, Long::sum);
+        if (!armor.isBlank()) day.observedArmorSeconds.merge(armor, 1L, Long::sum);
 
-        String pet = detectPetFromTab(minecraft);
-        if (!pet.isBlank()) currentPet = pet;
-        if (!currentPet.isBlank()) day.petSeconds.merge(currentPet, 1L, Long::sum);
+        String tabPet = detectPetFromTab(minecraft);
+        if (tabPet != null && now - lastPetMessage >= 3_000) currentPet = tabPet;
+        if (!currentPet.isBlank()) day.observedPetSeconds.merge(currentPet, 1L, Long::sum);
 
-        sampleFishing(day, heldName, area);
+        var bobber = minecraft.player.fishing;
+        if (bobber != null) {
+            if (bobber.isInLava()) day.lavaBobberSeconds++;
+            else if (bobber.isInWater()) day.waterBobberSeconds++;
+        }
         sampleTabSignals(minecraft, area);
-        if (partyMemoryEnabled() && (area == LocationUtils.Island.DUNGEON || dungeonStartMillis > 0)) {
+        if (partyMemoryEnabled() && !dungeonFinished && (!dungeonFloor.isBlank() || dungeonStartMillis > 0)) {
             sampleDungeonPlayers(minecraft);
         }
 
@@ -306,13 +352,7 @@ public final class SkyblockHistoryFeature {
         long now = System.currentTimeMillis();
 
         if (area == LocationUtils.Island.DARK_AUCTION) recordEventInstance("Dark Auction", darkAuctionInstanceId(now));
-        if (area == LocationUtils.Island.KUUDRA && previousArea != LocationUtils.Island.KUUDRA) kuudraStartMillis = now;
-        if (previousArea == LocationUtils.Island.KUUDRA && area != LocationUtils.Island.KUUDRA) {
-            kuudraStartMillis = 0L;
-            currentKuudraTier = "";
-        }
         if (area != LocationUtils.Island.RIFT) currentMotes = -1L;
-        if (area != LocationUtils.Island.GARDEN) lastObservedPestCount = -1;
 
         previousArea = area;
     }
@@ -325,7 +365,13 @@ public final class SkyblockHistoryFeature {
 
         for (String teammate : teammates) {
             if (teammate == null || teammate.isBlank() || teammate.equalsIgnoreCase(self)) continue;
-            dungeonTeammates.add(teammate);
+            if (!dungeonFinished && dungeonTeammates.add(teammate)) {
+                PlayerMemory memory = PLAYER_MEMORY.get(teammate);
+                if (memory != null && memory.lastSeenMillis > 0) {
+                    long gapDays = (now - memory.lastSeenMillis) / 86_400_000L;
+                    if (gapDays >= 30) dungeonReunions.put(teammate, (int) Math.min(Integer.MAX_VALUE, gapDays));
+                }
+            }
             PLAYER_MEMORY.observePlayer(teammate, now);
 
             DayStats day = WRAPPED.today();
@@ -343,21 +389,35 @@ public final class SkyblockHistoryFeature {
         }
     }
 
-    private static void onGameMessage(Component component) {
-        if (!tracking() || component == null) return;
-        String text = clean(component.getString());
+    public static void onServerChat(Component component) {
+        Minecraft minecraft = Minecraft.getInstance();
+        Objective sidebar = skyblockSidebar(minecraft);
+        if (sidebar == null || component == null) return;
+        observeWorld(minecraft);
+        long now = System.currentTimeMillis();
+        var lines = sidebarLines(minecraft, sidebar);
+        SLAYER.observeSidebar(lines, now);
+        observeRunSidebar(lines);
+        for (String line : component.getString().split("\\R")) parseChatLine(clean(line), now);
+    }
+
+    private static void parseChatLine(String text, long now) {
         if (text.isBlank()) return;
 
-        long now = System.currentTimeMillis();
         if (partyMemoryEnabled()) parsePartyMemory(text, now);
         else currentPartyMembers.clear();
-        parsePet(text);
-        parseKuudraTierHint(text);
-        parseFinancials(text);
-        parseDungeon(text);
+        parsePet(text, now);
+        var trade = WrappedSignals.trade(text);
+        if (trade != null) WRAPPED.today().transactions.record(trade);
+        parseRunMessage(text);
         parseSlayer(text, now);
+        var catchEvent = FISHING.onChat(text, now);
+        if (catchEvent != null) {
+            DayStats day = WRAPPED.today();
+            day.seaCreaturesCaught += catchEvent.count();
+            if (catchEvent.rare()) day.rareSeaCreaturesCaught += catchEvent.count();
+        }
         parseActivityMessages(text, now);
-        parseRiftMotes(text);
         parseDeath(text);
     }
 
@@ -470,266 +530,83 @@ public final class SkyblockHistoryFeature {
         minecraft.execute(() -> minecraft.gui.getChat().addClientSystemMessage(Component.literal(line.toString())));
     }
 
-    private static void parsePet(String text) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        if (lower.contains("despawned your pet") || lower.contains("you despawned")) {
+    private static void parsePet(String text, long now) {
+        var equipped = PET_EQUIP.matcher(text);
+        if (equipped.matches()) {
+            currentPet = sanitizePetName(equipped.group(1));
+            lastPetMessage = now;
+        } else if (text.equalsIgnoreCase("You despawned your pet!")
+                || !currentPet.isBlank() && text.equalsIgnoreCase("You despawned your " + currentPet + "!")) {
             currentPet = "";
-            return;
+            lastPetMessage = now;
         }
-
-        // Remove autopet messages
-        String normalized = text.replaceFirst("(?i)\\s*!?\\s*VIEW RULE\\s*$", "").trim();
-        Matcher matcher = PET.matcher(normalized);
-        if (matcher.find()) currentPet = sanitizePetName(matcher.group(1));
     }
 
-    private static void parseFinancials(String text) {
-        Matcher amountMatcher = COINS.matcher(text);
-        if (!amountMatcher.find()) return;
-        long amount = parseCompactNumber(amountMatcher.group(1), amountMatcher.group(2));
-        if (amount <= 0) return;
-
-        String lower = text.toLowerCase(Locale.ROOT);
-        String body = lower.replaceFirst("^\\[[^]]+]\\s*", "").trim();
-        long now = System.currentTimeMillis();
-
-        // These move the purse without representing income/spending. We ignore those
-        if (body.contains("deposited") && body.contains("coins")) {
-            ignorePurseDelta(amount, -1, now);
-            return;
-        }
-        if ((body.contains("withdrew") || body.contains("withdrawn")) && body.contains("coins")) {
-            ignorePurseDelta(amount, 1, now);
-            return;
-        }
-        if ((body.contains("lost") || body.contains("died")) && body.contains("coins")) {
-            ignorePurseDelta(amount, -1, now);
-            return;
-        }
-        if (body.contains("refunded") && body.contains("coins")) {
-            ignorePurseDelta(amount, 1, now);
-            return;
-        }
-
-        DayStats day = WRAPPED.today();
-        boolean earned = body.startsWith("you sold")
-                || body.startsWith("sold ")
-                || body.startsWith("you earned")
-                || body.startsWith("you collected") || body.contains("from selling")
-                || body.startsWith("claiming ")
-                || body.startsWith("coins from selling")
-                || body.startsWith("sold for");
-        boolean tax = !earned && (body.contains("tax") || body.contains("fee"));
-        boolean spent = body.startsWith("you bought")
-                || body.startsWith("bought ")
-                || body.startsWith("you purchased")
-                || body.startsWith("you paid")
-                || body.startsWith("purchase cost")
-                || tax;
-
-        if (!earned && !spent) return;
-
-        if (!purseTrackingSeen) {
-            if (earned) day.coinsEarned += amount;
-            else day.coinsSpent += amount;
-        }
-
-        if (earned) {
-            if (amount > day.biggestSale) {
-                day.biggestSale = amount;
-                day.biggestSaleItem = transactionSubject(text);
-            }
-        } else {
-            if (tax) day.taxesPaid += amount;
-            if (!tax && amount > day.biggestPurchase) {
-                day.biggestPurchase = amount;
-                day.biggestPurchaseItem = transactionSubject(text);
-            }
-        }
-
-        WRAPPED.markDirty();
-    }
-
-    private static void observePurse(long purse, long now) {
-        if (purse < 0) return;
-        purseTrackingSeen = true;
-
-        if (lastObservedPurse < 0) {
-            lastObservedPurse = purse;
-            return;
-        }
-
-        long delta = purse - lastObservedPurse;
-        lastObservedPurse = purse;
-        if (delta == 0) return;
-
-        int direction = delta > 0 ? 1 : -1;
-        long amount = Math.abs(delta);
-        boolean ignored = now < pendingIgnoredPurseUntilMillis
-                && pendingIgnoredPurseDirection == direction
-                && amountsMatch(pendingIgnoredPurseAmount, amount);
-
-        if (ignored) {
-            clearPendingPurseIgnore();
-            rememberPurseDelta(amount, direction, now, false);
-            return;
-        }
-
-        DayStats day = WRAPPED.today();
-        if (direction > 0) day.coinsEarned += amount;
-        else day.coinsSpent += amount;
-        rememberPurseDelta(amount, direction, now, true);
-        WRAPPED.markDirty();
-    }
-
-    private static void ignorePurseDelta(long amount, int direction, long now) {
-        if (lastPurseDeltaCounted
-                && now - lastPurseDeltaMillis <= PURSE_IGNORE_WINDOW_MILLIS
-                && lastPurseDeltaDirection == direction
-                && amountsMatch(lastPurseDeltaAmount, amount)) {
-            DayStats day = WRAPPED.today();
-            if (direction > 0) day.coinsEarned = Math.max(0L, day.coinsEarned - lastPurseDeltaAmount);
-            else day.coinsSpent = Math.max(0L, day.coinsSpent - lastPurseDeltaAmount);
-            lastPurseDeltaCounted = false;
-            WRAPPED.markDirty();
-            return;
-        }
-
-        pendingIgnoredPurseAmount = amount;
-        pendingIgnoredPurseDirection = direction;
-        pendingIgnoredPurseUntilMillis = now + PURSE_IGNORE_WINDOW_MILLIS;
-    }
-
-    private static boolean amountsMatch(long expected, long actual) {
-        return expected == actual || Math.abs(expected - actual) <= 1L;
-    }
-
-    private static void rememberPurseDelta(long amount, int direction, long now, boolean counted) {
-        lastPurseDeltaAmount = amount;
-        lastPurseDeltaDirection = direction;
-        lastPurseDeltaMillis = now;
-        lastPurseDeltaCounted = counted;
-    }
-
-    private static void clearPendingPurseIgnore() {
-        pendingIgnoredPurseAmount = 0L;
-        pendingIgnoredPurseDirection = 0;
-        pendingIgnoredPurseUntilMillis = 0L;
-    }
-
-    private static void parseDungeon(String text) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        if (!lower.contains("catacombs") && !lower.contains("master mode")) return;
-        Matcher floorMatcher = DUNGEON_FLOOR.matcher(text);
-        if (floorMatcher.find()) {
-            String token = floorMatcher.group(1) != null ? floorMatcher.group(1) : floorMatcher.group(2);
-            dungeonFloor = normalizeFloor(token, text);
+    private static void parseRunMessage(String text) {
+        if (text.equals("Dungeon starts in 1 second.") || text.equals("Dungeon starts in one second.")) {
+            startDungeon(Minecraft.getInstance());
+        } else if (text.equalsIgnoreCase("KUUDRA DOWN!")) {
+            finishKuudra(false);
+        } else if (WrappedSignals.dungeonResult(text)) {
+            finishDungeon(false);
         }
     }
 
     private static void parseSlayer(String text, long now) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        String detected = detectSlayer(lower);
-        if (detected != null) currentSlayer = detected;
-
         if (text.equalsIgnoreCase("SLAYER QUEST COMPLETE!")) {
+            var completion = SLAYER.complete(now);
+            if (completion == null) return;
             DayStats day = WRAPPED.today();
-            String slayer = currentSlayer.isBlank() ? "Unknown" : currentSlayer;
             day.slayerBosses++;
-            day.slayerBossesByType.merge(slayer, 1, Integer::sum);
-            if (slayerBossStartMillis > 0) {
-                long duration = Math.max(1L, now - slayerBossStartMillis);
-                day.fastestSlayerMillis.merge(slayer, duration, SkyblockHistoryFeature::minPositive);
+            if (!completion.type().isBlank()) {
+                day.confirmedSlayerTypes.merge(completion.type(), 1, Integer::sum);
+                if (completion.fightMillis() > 0) {
+                    day.fastestSlayerMillis.merge(completion.type(), completion.fightMillis(), SkyblockHistoryFeature::minPositive);
+                }
             }
-            lastCompletedSlayer = slayer;
-            lastSlayerCompleteMillis = now;
-            currentSlayer = "";
-            slayerBossStartMillis = 0L;
-            WRAPPED.markDirty();
-            return;
-        }
-
-        boolean recentSlayer = !currentSlayer.isBlank()
-                || (!lastCompletedSlayer.isBlank() && now - lastSlayerCompleteMillis <= 5_000);
-        if (recentSlayer && (lower.contains("pray to rngesus drop") || lower.contains("insane drop") || lower.contains("crazy rare drop"))) {
-            WRAPPED.today().slayerRngDrops++;
-            WRAPPED.markDirty();
+        } else if (text.equalsIgnoreCase("SLAYER QUEST STARTED!") || text.equalsIgnoreCase("SLAYER QUEST FAILED!")) {
+            SLAYER.clearQuest();
+        } else if (SLAYER.isRngDrop(text, now)) {
+            WRAPPED.today().confirmedSlayerRngDrops++;
         }
     }
 
     private static void parseActivityMessages(String text, long now) {
-        String lower = text.toLowerCase(Locale.ROOT);
+        if (WrappedSignals.commission(text)) WRAPPED.today().confirmedCommissions++;
 
-        if (lower.contains("commission complete")) {
-            WRAPPED.today().commissionsCompleted++;
-            WRAPPED.markDirty();
-        }
-
-        if (text.equalsIgnoreCase("[NPC] Jacob: The Farming Contest is over!")) {
-            String instance = "jacob:day:" + skyblockAbsoluteDay(now);
-            if (recordEventInstance("Jacob's Farming Contest", instance)) {
-                WRAPPED.today().jacobsContests++;
-                WRAPPED.markDirty();
+        if (LocationUtils.getCurrentArea() == LocationUtils.Island.GARDEN) {
+            if (WrappedSignals.pestKill(text)) WRAPPED.today().confirmedPestKills++;
+            if (text.equalsIgnoreCase("[NPC] Jacob: The Farming Contest is over!")) {
+                jacobContestEndedAt = now;
+            } else if (jacobContestEndedAt >= 0 && now - jacobContestEndedAt <= 10_000 && WrappedSignals.jacobResult(text)) {
+                String instance = "jacob:day:" + skyblockAbsoluteDay(jacobContestEndedAt);
+                if (recordEventInstance("Jacob's Farming Contest", instance)) WRAPPED.today().confirmedJacobContests++;
+                jacobContestEndedAt = -1;
             }
         }
 
         if (text.startsWith("You dug out a Griffin Burrow!") || text.startsWith("You finished the Griffin burrow chain!")) {
             recordEventInstance("Mythological Ritual", "mythological:year:" + skyblockYear(now));
         }
-
-        if (text.startsWith("HOPPITY'S HUNT You found ") && lower.contains("egg")) {
+        if (WrappedSignals.hoppityEgg(text)) {
             recordEventInstance("Hoppity's Hunt", "hoppity:year:" + skyblockYear(now));
         }
     }
 
     private static void sampleTabSignals(Minecraft minecraft, LocationUtils.Island area) {
         if (minecraft.getConnection() == null) return;
-
-        int observedPests = -1;
-        boolean spookyParticipation = false;
         boolean jerryWave = false;
         boolean bingoProfile = false;
-        String observedKuudraTier = "";
-
         for (PlayerInfo info : minecraft.getConnection().getOnlinePlayers()) {
             Component display = info.getTabListDisplayName();
             if (display == null) continue;
             String line = clean(display.getString());
-            String lower = line.toLowerCase(Locale.ROOT);
-
-            if (area == LocationUtils.Island.KUUDRA && observedKuudraTier.isBlank()) {
-                observedKuudraTier = kuudraTierFromText(lower);
-            }
-
-            if (area == LocationUtils.Island.GARDEN) {
-                Matcher pestMatcher = Pattern.compile("(?i)\\bpests?\\s*:\\s*([0-9][0-9,]*)\\b").matcher(line);
-                if (pestMatcher.find()) observedPests = (int) parseLong(pestMatcher.group(1));
-            }
-
-            if (lower.contains("spooky") && (lower.contains("point") || lower.contains("score"))) {
-                Matcher number = Pattern.compile("([0-9][0-9,]*)").matcher(line);
-                if (number.find() && parseLong(number.group(1)) > 0) spookyParticipation = true;
-            }
-
-            if (area == LocationUtils.Island.JERRY_WORKSHOP && (lower.contains("next wave") || lower.matches(".*\\bwave\\s+\\d+.*"))) {
+            if (area == LocationUtils.Island.JERRY_WORKSHOP && line.matches("(?i)(?:Next Wave: .+|Wave: [0-9]+.*)")) {
                 jerryWave = true;
             }
-
-            if (lower.contains("profile: bingo") || lower.contains("bingo profile")) bingoProfile = true;
+            if (line.equalsIgnoreCase("Profile: Bingo") || line.equalsIgnoreCase("Bingo Profile")) bingoProfile = true;
         }
-
-        if (area == LocationUtils.Island.GARDEN && observedPests >= 0) {
-            if (lastObservedPestCount >= 0 && observedPests < lastObservedPestCount) {
-                WRAPPED.today().pestsKilled += lastObservedPestCount - observedPests;
-                WRAPPED.markDirty();
-            }
-            lastObservedPestCount = observedPests;
-        }
-
-        if (!observedKuudraTier.isBlank()) currentKuudraTier = observedKuudraTier;
-
         long now = System.currentTimeMillis();
-        if (spookyParticipation) recordEventInstance("Spooky Festival", "spooky:year:" + skyblockYear(now));
         if (jerryWave) recordEventInstance("Season of Jerry", "jerry:year:" + skyblockYear(now));
         if (bingoProfile) {
             YearMonth month = YearMonth.from(Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC));
@@ -737,82 +614,42 @@ public final class SkyblockHistoryFeature {
         }
     }
 
-    private static void parseKuudraTierHint(String text) {
-        if (text == null || text.isBlank()) return;
-        String lower = clean(text).toLowerCase(Locale.ROOT);
-        if (!lower.contains("kuudra") && LocationUtils.getCurrentArea() != LocationUtils.Island.KUUDRA) return;
-        String tier = kuudraTierFromText(lower);
-        if (!tier.isBlank()) currentKuudraTier = tier;
-    }
-
-    private static String kuudraTierFromText(String text) {
-        if (text == null || text.isBlank()) return "";
-        String lower = text.toLowerCase(Locale.ROOT);
-        boolean hasContext = lower.contains("kuudra") || lower.contains("tier") || lower.matches(".*\\bt[1-5]\\b.*");
-        if (!hasContext) return "";
-        if (lower.contains("infernal") || lower.matches(".*\\\\bt5\\\\b.*")) return "Infernal";
-        if (lower.contains("fiery") || lower.matches(".*\\bt4\\b.*")) return "Fiery";
-        if (lower.contains("burning") || lower.matches(".*\\bt3\\b.*")) return "Burning";
-        if (lower.contains("hot") || lower.matches(".*\\bt2\\b.*")) return "Hot";
-        if (lower.contains("basic") || lower.matches(".*\\bt1\\b.*")) return "Basic";
-        return "";
-    }
-
-    private static void parseRiftMotes(String text) {
-        if (LocationUtils.getCurrentArea() != LocationUtils.Island.RIFT) return;
-        Matcher matcher = MOTES.matcher(text);
-        if (!matcher.find()) return;
-        long observed = parseLong(matcher.group(1));
-        if (observed < 0) return;
-
-        if (currentMotes >= 0 && observed != currentMotes) {
-            long delta = observed - currentMotes;
-            if (delta > 0) WRAPPED.today().riftMotesEarned += delta;
-            else WRAPPED.today().riftMotesSpent += -delta;
-            WRAPPED.markDirty();
+    private static void sampleMotes(List<String> sidebar) {
+        long balance = LocationUtils.getCurrentArea() == LocationUtils.Island.RIFT ? WrappedSignals.motesBalance(sidebar) : -1;
+        if (balance >= 0 && currentMotes >= 0 && balance != currentMotes) {
+            long delta = balance - currentMotes;
+            if (delta > 0) WRAPPED.today().observedMotesGained += delta;
+            else WRAPPED.today().observedMotesLost += -delta;
         }
-        currentMotes = observed;
+        currentMotes = balance;
     }
-
     private static void parseDeath(String text) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return;
-        String name = minecraft.player.getName().getString();
-        String lower = text.toLowerCase(Locale.ROOT);
-        String lowerName = name.toLowerCase(Locale.ROOT);
-        if (!lower.contains(lowerName)) return;
-        boolean deathMessage = text.contains("☠")
-                || lower.contains(lowerName + " died")
-                || lower.contains(lowerName + " was slain")
-                || lower.contains(lowerName + " was killed")
-                || lower.contains(lowerName + " fell")
-                || lower.contains(lowerName + " burned")
-                || lower.contains(lowerName + " drowned");
-        if (!deathMessage) return;
+        var death = DEATH.matcher(text);
+        if (!death.matches() || !death.group(1).equalsIgnoreCase("You")
+                && !death.group(1).equalsIgnoreCase(minecraft.player.getGameProfile().name())) return;
 
-        DayStats day = WRAPPED.today();
         LocationUtils.Island area = LocationUtils.getCurrentArea();
-        if (area == LocationUtils.Island.DUNGEON || dungeonStartMillis > 0) day.dungeonDeaths++;
-        if (!currentSlayer.isBlank()) day.slayerDeaths++;
-        if (area == LocationUtils.Island.RIFT) day.riftDeathsByCause.merge(deathCause(text), 1, Integer::sum);
-        if (heldLooksLikeFishingRod(minecraft.player.getMainHandItem())) day.fishingDeaths++;
-        WRAPPED.markDirty();
+        String cause = deathCause(death.group(2));
+        if (!dungeonFinished && (!dungeonFloor.isBlank() || dungeonStartMillis > 0)) WRAPPED.today().confirmedDungeonDeaths++;
+        if (SLAYER.diedToActiveBoss(cause)) WRAPPED.today().slayerDeaths++;
+        if (area == LocationUtils.Island.RIFT) WRAPPED.today().riftDeathsByCause.merge(cause, 1, Integer::sum);
+        if (WrappedFishing.isSeaCreature(cause)) WRAPPED.today().seaCreatureDeaths++;
     }
 
     private static void finishKuudra(boolean failed) {
-        if (kuudraStartMillis <= 0) return;
-        long seconds = Math.max(1L, (System.currentTimeMillis() - kuudraStartMillis) / 1000L);
+        if (currentKuudraTier.isBlank() || kuudraResultSeen) return;
+        kuudraResultSeen = true;
         DayStats day = WRAPPED.today();
-        day.kuudraRuns++;
-        if (failed) day.kuudraFailedRuns++;
-        if (!currentKuudraTier.isBlank()) day.kuudraTierRuns.merge(currentKuudraTier, 1, Integer::sum);
-        day.fastestKuudraSeconds = minPositive(day.fastestKuudraSeconds, seconds);
-        day.slowestKuudraSeconds = Math.max(day.slowestKuudraSeconds, seconds);
-        kuudraStartMillis = 0L;
-        currentKuudraTier = "";
-        WRAPPED.markDirty();
+        day.confirmedKuudraRuns++;
+        day.confirmedKuudraTiers.merge(currentKuudraTier, 1, Integer::sum);
+        if (failed) day.confirmedKuudraFailedRuns++;
+        else if (kuudraElapsed > 0) {
+            day.bestKuudraClearSeconds = minPositive(day.bestKuudraClearSeconds, kuudraElapsed);
+            day.longestKuudraClearSeconds = Math.max(day.longestKuudraClearSeconds, kuudraElapsed);
+        }
     }
-    
     private static boolean recordEventInstance(String event, String instanceId) {
         String runtimeKey = event + "|" + instanceId;
         if (!runtimeEventInstances.add(runtimeKey)) return false;
@@ -835,69 +672,54 @@ public final class SkyblockHistoryFeature {
         return "dark-auction:hour:" + shiftedHour;
     }
 
-    private static void sampleFishing(WrappedStore.DayStats day, String heldName, LocationUtils.Island area) {
-        if (heldName.isBlank() || !heldName.toLowerCase(Locale.ROOT).contains("rod")) return;
-        if (area == LocationUtils.Island.CRIMSON_ISLE) day.lavaFishingSeconds++;
-        else day.waterFishingSeconds++;
-    }
-
     private static String detectPetFromTab(Minecraft minecraft) {
-        if (minecraft.getConnection() == null) return "";
+        if (minecraft.getConnection() == null) return null;
         for (PlayerInfo info : minecraft.getConnection().getOnlinePlayers()) {
             Component display = info.getTabListDisplayName();
             if (display == null) continue;
             String line = clean(display.getString());
-            String lower = line.toLowerCase(Locale.ROOT);
-            int index = lower.indexOf("pet:");
-            if (index < 0) continue;
-            String pet = sanitizePetName(line.substring(index + 4));
-            if (!pet.isBlank() && !pet.equalsIgnoreCase("none")) return pet;
+            if (line.equalsIgnoreCase("No pet selected") || line.equalsIgnoreCase("Pet: None")) return "";
+            var match = PET_TAB.matcher(line);
+            if (match.matches()) return sanitizePetName(match.group(1));
         }
-        return "";
+        return null;
     }
 
     private static String sanitizePetName(String raw) {
         if (raw == null) return "";
         return raw
-                .replaceFirst("(?i)\\s*!?\\s*VIEW RULE\\s*$", "")
                 .replaceAll("\\[[^]]+]", "")
-                .replaceAll("[!.]+$", "")
+                .replaceAll("[✦\\p{Co}]|[!.]+$", "")
                 .trim();
     }
 
     private static String armorSetName(Player player) {
         List<String> pieces = new ArrayList<>(4);
         for (EquipmentSlot slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
-            String name = itemName(player.getItemBySlot(slot));
+            String name = companionItemName(player.getItemBySlot(slot));
             if (!name.isBlank()) pieces.add(name);
         }
-        if (pieces.isEmpty()) return "";
+        if (pieces.size() < 2) return "";
 
-        List<String> bases = pieces.stream().map(SkyblockHistoryFeature::stripArmorPiece).toList();
-        String first = bases.getFirst();
-        if (pieces.size() >= 3 && bases.stream().allMatch(first::equalsIgnoreCase)) return first;
+        Map<String, Integer> bases = new LinkedHashMap<>();
+        for (String piece : pieces) bases.merge(stripArmorPiece(piece), 1, Integer::sum);
+        for (var entry : bases.entrySet()) {
+            if (entry.getValue() >= 3 && !entry.getKey().isBlank()) return entry.getKey();
+        }
         return String.join(" + ", pieces);
     }
 
-    private static String itemName(ItemStack stack) {
+    private static String companionItemName(ItemStack stack) {
         SkyblockItemResolver.ItemIdentity identity = SkyblockItemResolver.resolveIdentity(stack);
-        String name = identity.displayNameWithoutModifier();
-        if (!name.isBlank()) return name;
-        return identity.internalId().replace('_', ' ');
+        if (identity.internalId().isBlank() || identity.internalId().equalsIgnoreCase("SKYBLOCK_MENU")) return "";
+        String name = identity.displayNameWithoutModifier().replaceAll("[\\p{Co}✪✿]", "").strip();
+        if (name.equalsIgnoreCase("SkyBlock Menu (Click)")) return "";
+        return name;
     }
 
     private static String stripArmorPiece(String name) {
-        return name.replaceFirst("(?i)\\s+(helmet|chestplate|tunic|leggings|pants|boots)$", "").trim();
-    }
-
-    private static boolean heldLooksLikeFishingRod(ItemStack stack) {
-        String name = itemName(stack).toLowerCase(Locale.ROOT);
-        if (name.contains("rod")) return true;
-        try {
-            return BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().contains("fishing_rod");
-        } catch (RuntimeException ignored) {
-            return false;
-        }
+        return name.replaceFirst("(?i)^(helmet|chestplate|leggings|boots) of ", "")
+                .replaceFirst("(?i)\\s+(helmet|chestplate|tunic|leggings|pants|boots)$", "").strip();
     }
 
     private static String cropName(String block, Minecraft minecraft) {
@@ -966,16 +788,6 @@ public final class SkyblockHistoryFeature {
         };
     }
 
-    private static String detectSlayer(String lower) {
-        if (lower.contains("revenant horror") || lower.contains("zombie slayer")) return "Zombie";
-        if (lower.contains("tarantula broodfather") || lower.contains("spider slayer")) return "Spider";
-        if (lower.contains("sven packmaster") || lower.contains("wolf slayer")) return "Wolf";
-        if (lower.contains("voidgloom seraph") || lower.contains("enderman slayer")) return "Enderman";
-        if (lower.contains("inferno demonlord") || lower.contains("blaze slayer")) return "Blaze";
-        if (lower.contains("riftstalker bloodfiend") || lower.contains("vampire slayer")) return "Vampire";
-        return null;
-    }
-
     private static String deathCause(String text) {
         String lower = text.toLowerCase(Locale.ROOT);
         int by = lower.lastIndexOf(" by ");
@@ -983,48 +795,6 @@ public final class SkyblockHistoryFeature {
         if (lower.contains("void")) return "Void";
         if (lower.contains("fell")) return "Fall";
         return "Unknown";
-    }
-
-    private static String transactionSubject(String text) {
-        String cleaned = text.replaceFirst("(?i)^\\[[^]]+]\\s*", "")
-                .replaceFirst("(?i)^(you\\s+)?(bought|purchased|sold|claiming)\\s+", "");
-        int forIndex = cleaned.toLowerCase(Locale.ROOT).lastIndexOf(" for ");
-        if (forIndex > 0) cleaned = cleaned.substring(0, forIndex);
-        return cleaned.length() > 80 ? cleaned.substring(0, 80) : cleaned.trim();
-    }
-
-    private static long parseCompactNumber(String number, String suffix) {
-        try {
-            double value = Double.parseDouble(number.replace(",", ""));
-            if (suffix != null) {
-                value *= switch (suffix.toLowerCase(Locale.ROOT)) {
-                    case "k" -> 1_000D;
-                    case "m" -> 1_000_000D;
-                    case "b" -> 1_000_000_000D;
-                    case "t" -> 1_000_000_000_000D;
-                    default -> 1D;
-                };
-            }
-            return Math.max(0L, Math.round(value));
-        } catch (NumberFormatException ignored) {
-            return 0L;
-        }
-    }
-
-    private static long parseLong(String value) {
-        try {
-            return Long.parseLong(value.replace(",", ""));
-        } catch (NumberFormatException ignored) {
-            return -1L;
-        }
-    }
-
-    private static String normalizeFloor(String token, String fullText) {
-        String upper = token.toUpperCase(Locale.ROOT);
-        if (upper.matches("[FM]\\d+")) return upper;
-        String floor = ROMAN_FLOORS.getOrDefault(upper, upper);
-        if (fullText.toLowerCase(Locale.ROOT).contains("master")) return floor.replace('F', 'M');
-        return floor;
     }
 
     private static String clean(String text) {
@@ -1052,34 +822,41 @@ public final class SkyblockHistoryFeature {
     }
 
     private static boolean tracking() {
-        return LocationUtils.isInSkyblock();
+        return skyblockSidebar(Minecraft.getInstance()) != null;
+    }
+
+    private static void clearObservedActivity() {
+        lastActivitySecond = Long.MIN_VALUE;
+        previousArea = LocationUtils.Island.UNKNOWN;
+        currentMotes = -1;
+        jacobContestEndedAt = -1;
+        currentPet = "";
+        lastPetMessage = 0;
+        PENDING_HARVESTS.clear();
+        SLAYER.reset();
+        FISHING.reset();
+    }
+
+    private static void resetRuns() {
+        dungeonStartMillis = 0;
+        dungeonElapsed = 0;
+        dungeonFloor = "";
+        dungeonFinished = false;
+        dungeonTeammates.clear();
+        dungeonReunions.clear();
+        currentKuudraTier = "";
+        kuudraElapsed = 0;
+        kuudraResultSeen = false;
     }
 
     private static void onDisconnect() {
-        if (sessionActive) {
-            sessionActive = false;
-            sessionSeconds = 0L;
-        }
-        if (dungeonStartMillis > 0) onDungeonRunEnd(true);
-        kuudraStartMillis = 0L;
-        currentKuudraTier = "";
-        currentPet = "";
-        currentSlayer = "";
-        slayerBossStartMillis = 0L;
-        currentMotes = -1L;
-        lastObservedPestCount = -1;
-        lastObservedPurse = -1L;
-        purseTrackingSeen = false;
-        clearPendingPurseIgnore();
-        lastPurseDeltaAmount = 0L;
-        lastPurseDeltaDirection = 0;
-        lastPurseDeltaMillis = 0L;
-        lastPurseDeltaCounted = false;
-        lastCompletedSlayer = "";
-        lastSlayerCompleteMillis = 0L;
-        previousArea = LocationUtils.Island.UNKNOWN;
+        PLAYTIME.worldChanged();
+        clearObservedActivity();
+        resetRuns();
+        observedLevel = null;
+        observedLobbyId = null;
         currentPartyMembers.clear();
-        WRAPPED.save();
-        PLAYER_MEMORY.save();
+        WRAPPED.saveIfDirty();
+        PLAYER_MEMORY.saveIfDirty();
     }
 }
