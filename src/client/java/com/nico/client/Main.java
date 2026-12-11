@@ -17,6 +17,8 @@ public final class Main implements ClientModInitializer {
     public void onInitializeClient() {
         System.out.println("[NSM] Client initializer loaded");
 
+        UpdateChecker.init();
+
         HypixelApiClient apiClient = new HypixelApiClient(null);
         BazaarService bazaarService = new BazaarService(apiClient);
 
