@@ -9,7 +9,11 @@ version = project.mod_version
 group = project.maven_group
 
 repositories {
-	mavenCentral()
+	mavenCentral {
+		if (providers.gradleProperty('useMavenCentralMirror').isPresent()) {
+			url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+		}
+	}
 	flatDir { dirs 'libs' }
 
 	maven {

@@ -2,6 +2,7 @@ package com.nico.client.history;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.annotations.SerializedName;
 import com.nico.client.utils.AtomicFiles;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -86,7 +87,7 @@ public final class WrappedConfig {
     }
 
     public static final class Settings {
-        public String _readMe= "These settings only control what Skyblock Wrapped SHOWS. History keeps collecting while a section is hidden so you can turn it back on later.";
+        public String _readMe = "These settings control what SkyBlock Wrapped shows. History collection continues while a section is hidden. Financial totals cover recorded sales and purchases.";
         public String _partyMemoryNote = "Party Memory is intentionally not configured here. Toggle it in the in-game config. When Party Memory is disabled, it stops tracking player memory and every Party-Memory derived stat is hidden from Wrapped, even if its show toggle below is true.";
 
         public boolean enabled = true;
@@ -142,7 +143,6 @@ public final class WrappedConfig {
         public boolean coinsSpent = true;
         public boolean netCoinChange = true;
         public boolean mostExpensiveBuy = true;
-        public boolean taxesPaid = true;
     }
 
     public static final class MostUsed {
@@ -190,7 +190,8 @@ public final class WrappedConfig {
     public static final class Fishing {
         public boolean enabled = true;
         public boolean preferredWaterOrLava = true;
-        public boolean seaCreaturesKilled = true;
+        @SerializedName(value = "seaCreaturesCaught", alternate = "seaCreaturesKilled")
+        public boolean seaCreaturesCaught = true;
         public boolean rareSeaCreatureCount = true;
         public boolean deaths = true;
     }

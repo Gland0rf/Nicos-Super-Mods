@@ -24,13 +24,27 @@ jobs:
       - name: setup gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-disabled: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
 
       - name: build
-        run: ./gradlew build --stacktrace
+        shell: bash
+        run: |
+          build_log=$(mktemp)
+          if ./gradlew build --stacktrace --info --console=plain 2>&1 | tee "$build_log"; then
+            exit 0
+          else
+            build_status=$?
+          fi
+
+          if ! grep -Eq 'HTTP 429: https://repo\.maven\.apache\.org/|https://repo\.maven\.apache\.org/.*status code 429' "$build_log"; then
+            exit "$build_status"
+          fi
+
+          echo "Maven Central rate-limited this runner. Retrying once with the Google-hosted mirror."
+          ./gradlew build --stacktrace --console=plain -PuseMavenCentralMirror
 
       - name: capture build artifacts
         if: success()
