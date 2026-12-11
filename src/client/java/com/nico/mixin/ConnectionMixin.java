@@ -1,5 +1,7 @@
 package com.nico.mixin;
 
+import com.nico.client.dailies.DailyAutoCompletion;
+import com.nico.client.dailies.DailyPlannerFeature;
 import com.nico.client.dungeon.SecretDispatcher;
 import com.nico.client.history.SkyblockHistoryFeature;
 import com.nico.client.lag.DungeonRunPacketDetector;
@@ -66,8 +68,16 @@ public abstract class ConnectionMixin {
         }
 
         runOnClientThread(() -> {
-            if (packet instanceof ClientboundSystemChatPacket chat && !chat.overlay()) {
-                SkyblockHistoryFeature.onServerChat(chat.content());
+            if (packet instanceof ClientboundSystemChatPacket chat) {
+                if (!chat.overlay()) SkyblockHistoryFeature.onServerChat(chat.content());
+                DailyPlannerFeature.onServerText(chat.overlay() ? DailyAutoCompletion.Source.ACTION_BAR
+                        : DailyAutoCompletion.Source.CHAT, chat.content());
+            } else if (packet instanceof ClientboundSetTitleTextPacket title) {
+                DailyPlannerFeature.onServerText(DailyAutoCompletion.Source.TITLE, title.text());
+            } else if (packet instanceof ClientboundSetSubtitleTextPacket subtitle) {
+                DailyPlannerFeature.onServerText(DailyAutoCompletion.Source.SUBTITLE, subtitle.text());
+            } else if (packet instanceof ClientboundSetActionBarTextPacket actionBar) {
+                DailyPlannerFeature.onServerText(DailyAutoCompletion.Source.ACTION_BAR, actionBar.text());
             } else if (packet instanceof ClientboundBlockUpdatePacket update) {
                 SkyblockHistoryFeature.onServerBlockUpdate(update.getPos(), update.getBlockState());
             } else if (packet instanceof ClientboundSectionBlocksUpdatePacket updates) {

@@ -1,7 +1,7 @@
 package com.nico.client.party;
 
 import com.nico.client.configuration.NsmConfig;
-import com.nico.client.configuration.NsmConfigManager;
+import com.nico.client.configuration.category.FeatureOptions;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.client.Minecraft;
@@ -12,163 +12,58 @@ import net.minecraft.network.chat.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class PartySafety {
-    private static final Pattern USERNAME_AT_END = Pattern.compile("([A-Za-z0-9_]{1,16})$");
-    private static final Pattern PARTY_TRANSFER_COMMAND =
-            Pattern.compile("^(?:p|party)\\s+transfer\\s+([A-Za-z0-9_]{1,16})(?:\\s+.*)?$", Pattern.CASE_INSENSITIVE);
-
-    private static final String PARTY_CHAT_PREFIX = "Party > ";
-    private static final String WARNING_MESSAGE_PREFIX = "[NSM] Killed party transfer command triggered by: ";
-    private static final String WARNING_MESSAGE_SUFFIX = ". Reason: Player joined party and immediately tries to take lead.";
+    private static final String WARNING_MESSAGE_PREFIX = "[NSM] Party transfer command from ";
+    private static final String WARNING_MESSAGE_SUFFIX = " was intercepted and terminated. Reason: Player joined party and immediately tries to take lead.";
 
     private static final StackWalker STACK_WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
-    private static final Map<String, Long> RECENT_JOINS = new HashMap<>();
-    private static final Map<String, PartyChatTrigger> RECENT_CHAT_TRIGGERS = new HashMap<>();
+    private static final PartySafetyTracker TRACKER = new PartySafetyTracker();
     private static final Set<String> PREFILLED_WARNING_PLAYERS = new HashSet<>();
 
     private PartySafety() { }
 
     public static synchronized void onSystemChat(Component component) {
         if (component == null || !enabled() || !isHypixel()) return;
-
-        long now = System.currentTimeMillis();
-        cleanupExpired(now);
-
-        String text = stripFormatting(component.getString()).trim();
-        if (text.isEmpty()) return;
-
-        String joinedPlayer = extractJoinedPlayer(text);
-        if (joinedPlayer != null) {
-            String key = normalizePlayerName(joinedPlayer);
-            RECENT_JOINS.put(key, now);
-            RECENT_CHAT_TRIGGERS.remove(key);
-            PREFILLED_WARNING_PLAYERS.remove(joinedPlayer);
-            return;
-        }
-
-        PartyChatMessage partyMessage = parsePartyChat(text);
-        if (partyMessage == null || !partyMessage.message().stripLeading().startsWith("!")) return;
-
-        String key = normalizePlayerName(partyMessage.playerName());
-        Long joinedAt = RECENT_JOINS.get(key);
-        if (joinedAt == null || now - joinedAt > recentJoinWindowMillis()) return;
-
-        RECENT_CHAT_TRIGGERS.put(key, new PartyChatTrigger(now, partyMessage.message().strip()));
+        TRACKER.onChat(component.getString(), System.currentTimeMillis(), recentJoinWindowMillis());
     }
 
-    /**
-     * @return true when the outgoing command should be cancelled
-     */
+    /** @return true when an automatic outgoing command must be cancelled */
     public static synchronized boolean interceptOutgoingCommand(String rawCommand) {
         if (rawCommand == null || !enabled() || !isHypixel()) return false;
 
         long now = System.currentTimeMillis();
-        cleanupExpired(now);
+        Optional<PartySafetyTracker.BlockedTransfer> blocked = TRACKER.transferToBlock(
+                rawCommand, wasManuallySubmittedFromChat(), now, recentJoinWindowMillis());
+        if (blocked.isEmpty()) return false;
 
-        String command = rawCommand.strip();
-        if (command.startsWith("/")) {
-            command = command.substring(1).stripLeading();
-        }
-
-        Matcher transferMatcher = PARTY_TRANSFER_COMMAND.matcher(command);
-        if (!transferMatcher.matches()) return false;
-
-        // Commands typed directly into Minecraft's chat by the user are always allowed.
-        if (wasManuallySubmittedFromChat()) return false;
-
-        String targetName = transferMatcher.group(1);
-        String key = normalizePlayerName(targetName);
-
-        Long joinedAt = RECENT_JOINS.get(key);
-        long windowMillis = recentJoinWindowMillis();
-        if (joinedAt == null || now - joinedAt > windowMillis) return false;
-
-        PartyChatTrigger trigger = RECENT_CHAT_TRIGGERS.get(key);
-        if (trigger == null || trigger.timeMillis() < joinedAt || now - trigger.timeMillis() > windowMillis) return false;
-
+        PartySafetyTracker.BlockedTransfer transfer = blocked.get();
         String sourceMod = resolveSourceMod();
-        showBlockedWarning(targetName, joinedAt, now, trigger.command(), sourceMod);
-
-        if (prefillWarningEnabled()) openPrefilledPartyWarning(key, sourceMod);
-
+        showBlockedWarning(transfer.target(), transfer.joinedAtMillis(), now, transfer.trigger(), sourceMod);
+        if (prefillWarningEnabled()) {
+            openPrefilledPartyWarning(transfer.target().toLowerCase(Locale.ROOT), sourceMod);
+        }
         return true;
     }
 
+    /** Clear state when leaving a server; other parties cannot inherit an old join window. */
+    public static synchronized void reset() {
+        TRACKER.clear();
+        PREFILLED_WARNING_PLAYERS.clear();
+    }
+
     private static boolean enabled() {
-        return NsmConfig.INSTANCE.other.partySafety.enabled;
+        return NsmConfig.INSTANCE.feature(FeatureOptions.PartySafety.class).enabled;
     }
 
     private static boolean prefillWarningEnabled() {
-        return NsmConfig.INSTANCE.other.partySafety.prefillPartyWarning;
+        return NsmConfig.INSTANCE.feature(FeatureOptions.PartySafety.class).prefillPartyWarning;
     }
 
     private static long recentJoinWindowMillis() {
-        int seconds = NsmConfig.INSTANCE.other.partySafety.checkWindowSeconds;
+        int seconds = NsmConfig.INSTANCE.feature(FeatureOptions.PartySafety.class).checkWindowSeconds;
         return Math.max(1, seconds) * 1_000L;
-    }
-
-    private static void cleanupExpired(long now) {
-        long windowMillis = recentJoinWindowMillis();
-        RECENT_JOINS.entrySet().removeIf(entry -> now - entry.getValue() > windowMillis);
-        RECENT_CHAT_TRIGGERS.entrySet().removeIf(entry -> {
-            Long joinedAt = RECENT_JOINS.get(entry.getKey());
-            return joinedAt == null
-                    || entry.getValue().timeMillis() < joinedAt
-                    || now - entry.getValue().timeMillis() > windowMillis;
-        });
-        PREFILLED_WARNING_PLAYERS.removeIf(key -> !RECENT_JOINS.containsKey(key));
-    }
-
-    private static String extractJoinedPlayer(String text) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        String joinPhrase = " joined the party.";
-
-        int phraseIndex = lower.indexOf(joinPhrase);
-        if (phraseIndex < 0) return null;
-
-        String beforeJoin = text.substring(0, phraseIndex).trim();
-        int arrowIndex = beforeJoin.lastIndexOf('>');
-        if (arrowIndex > 0) {
-            beforeJoin = beforeJoin.substring(arrowIndex + 1).trim();
-        }
-
-        beforeJoin = beforeJoin.replaceAll("\\[[^\\]]+\\]", " ").trim();
-        Matcher usernameMatcher = USERNAME_AT_END.matcher(beforeJoin);
-        if (usernameMatcher.find()) {
-            return usernameMatcher.group(1);
-        }
-
-        return null;
-    }
-
-    private static PartyChatMessage parsePartyChat(String text) {
-        if (!text.startsWith(PARTY_CHAT_PREFIX)) return null;
-
-        int separator = text.indexOf(':', PARTY_CHAT_PREFIX.length());
-        if (separator < 0) return null;
-
-        String speaker = text.substring(PARTY_CHAT_PREFIX.length(), separator)
-                .replaceAll("\\[[^\\]]+\\]", "")
-                .trim();
-
-        Matcher usernameMatcher = USERNAME_AT_END.matcher(speaker);
-        if (!usernameMatcher.find()) return null;
-
-        String message = text.substring(separator + 1).stripLeading();
-        return new PartyChatMessage(usernameMatcher.group(1), message);
-    }
-
-    private static String stripFormatting(String text) {
-        if (text == null) return "";
-        return text.replaceAll("(?i)\\u00a7[0-9A-FK-OR]", "");
-    }
-
-    private static String normalizePlayerName(String name) {
-        return name == null ? "" : name.toLowerCase(Locale.ROOT);
     }
 
     private static boolean wasManuallySubmittedFromChat() {
@@ -279,24 +174,24 @@ public final class PartySafety {
         );
 
         Minecraft minecraft = Minecraft.getInstance();
-        minecraft.execute(() -> minecraft.gui.getChat().addClientSystemMessage(Component.literal(message)));
+        minecraft.execute(() -> minecraft.gui.hud.getChat().addClientSystemMessage(Component.literal(message)));
     }
 
     private static void openPrefilledPartyWarning(String playerKey, String sourceMod) {
         String warning = WARNING_MESSAGE_PREFIX + sourceMod + WARNING_MESSAGE_SUFFIX;
-        String chatInput = "/pc" + warning;
+        String chatInput = "/pc " + warning;
 
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(() -> {
             synchronized (PartySafety.class) {
                 if (PREFILLED_WARNING_PLAYERS.contains(playerKey)) return;
-                if (!RECENT_JOINS.containsKey(playerKey)) return;
+                if (!TRACKER.hasRecentJoin(playerKey, System.currentTimeMillis(), recentJoinWindowMillis())) return;
 
                 // Do not replace another open screen or anything the user is already typing.
-                if (minecraft.screen != null) return;
+                if (minecraft.gui.screen() != null) return;
 
                 PREFILLED_WARNING_PLAYERS.add(playerKey);
-                minecraft.setScreen(new ChatScreen(chatInput, true));
+                minecraft.gui.setScreen(new ChatScreen(chatInput, true));
             }
         });
     }
@@ -315,7 +210,4 @@ public final class PartySafety {
         return address.equals("hypixel.net") || address.endsWith(".hypixel.net");
     }
 
-    private record PartyChatMessage(String playerName, String message) { }
-
-    private record PartyChatTrigger(long timeMillis, String command) { }
 }

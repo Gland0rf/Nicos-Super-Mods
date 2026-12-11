@@ -1,12 +1,14 @@
 package com.nico.client.inventoryLayouts.core;
 
 import com.nico.client.configuration.NsmConfig;
-import com.nico.client.configuration.category.CategoryOther;
+import com.nico.client.configuration.category.FeatureOptions;
 import com.nico.client.inventoryLayouts.storage.InventoryLayoutMatcher;
 import com.nico.client.inventoryLayouts.storage.InventoryLayoutStorage;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.world.entity.player.Player;
 
 public class InventoryLayoutManager {
@@ -25,8 +27,8 @@ public class InventoryLayoutManager {
         return storage;
     }
 
-    public CategoryOther.InventoryLayouts config() {
-        return NsmConfig.INSTANCE.other.inventoryLayouts;
+    public FeatureOptions.InventoryLayouts config() {
+        return NsmConfig.INSTANCE.feature(FeatureOptions.InventoryLayouts.class);
     }
 
     public InventoryLayout activeLayout() {
@@ -56,6 +58,15 @@ public class InventoryLayoutManager {
                     Component.literal("[NSM] Loaded inventory layout: ")
                             .withStyle(ChatFormatting.GREEN)
                             .append(Component.literal(layout.name()).withStyle(ChatFormatting.WHITE))
+                            .append(
+                                    Component.literal(" [STOP]")
+                                            .withStyle(ChatFormatting.RED)
+                                            .withStyle(style -> style
+                                                    .withClickEvent(new ClickEvent.RunCommand("/nsm layout stop"))
+                                                    .withHoverEvent(new HoverEvent.ShowText(
+                                                            Component.literal("Stop this inventory layout")
+                                                    )))
+                            )
             );
         }
     }
@@ -83,7 +94,7 @@ public class InventoryLayoutManager {
     }
 
     public void tick(Minecraft minecraft) {
-        CategoryOther.InventoryLayouts config = config();
+        FeatureOptions.InventoryLayouts config = config();
 
         if (!config.enabled || activeLayout == null || minecraft.player == null) return;
 

@@ -1,13 +1,21 @@
 #1 Remove logs when you are done # Done
-#2 Sometimes, picking up an item-secret wont count and the attempt gets invalidated.
+#2 Sometimes, picking up an item-secret wont count and the attempt gets invalidated. # should be fixed
 Doesnt even enter the SecretPacketHooks # Done
 #3 Clean up the code # DONE
 #4 Expand f7/m7 goldor routes # Nah
 #5 Split helper with a line on the floor of where to go, until the split ends # Changed
-#6 Scam / Rat protection? Example tier boosted pets
+#6 Scam / Rat protection? Example tier boosted pets # nah
 #7 Show minion upgrade quality -> Tell them how long it takes to make the money back. # Done
 #8 Save inventory as "overlay" and when setting it up, select it and show what item goes where. # Done
 #9 Secret timer is currently bugged, just hearing a bat counts as a secret # Done
+
+
+Check config rework # done
+Check party safety rework (dungeon queue, check !ptme)
+Check dungeon secret timer nuke (play dungeons)
+Check party memory rework
+Implement blaze canceler
+Implement dailies reminder
 
 
 Finish blood routes

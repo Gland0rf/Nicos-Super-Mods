@@ -24,7 +24,6 @@ public class LagMonitorService {
     private long joinedNanos;
     private long lastTickNanos;
     private int clientTicks;
-    private long lastDebugHeartbeatNanos;
 
     private LagMonitorService() {
     }
@@ -104,7 +103,6 @@ public class LagMonitorService {
 
         dungeonStats = new LagSessionStats(nowNanos);
         dungeonRunActive = true;
-        lastDebugHeartbeatNanos = 0L;
 
         int cachedPing = connectionPingTracker.latest();
         if (cachedPing >= 0) {
@@ -230,11 +228,6 @@ public class LagMonitorService {
 
         snapshot = next;
 
-        if (config.debugLogging && dungeonRunActive
-                && now - lastDebugHeartbeatNanos >= 5_000_000_000L) {
-            lastDebugHeartbeatNanos = now;
-        }
-
         titleNotifier.tick(client, next, config, now);
     }
 
@@ -294,7 +287,7 @@ public class LagMonitorService {
 
         try {
             client.keyboardHandler.setClipboard("[NSM] Total loss by TPS: " + summary.tpsLossClipboardText());
-            client.getInstance().gui.getChat().addClientSystemMessage(summary.clipboardConfirmationLine());
+            client.getInstance().gui.hud.getChat().addClientSystemMessage(summary.clipboardConfirmationLine());
         } catch (RuntimeException exception) {
             System.err.println("[NSM Lag] Could not copy TPS loss: " + exception.getMessage());
         }
@@ -307,7 +300,7 @@ public class LagMonitorService {
 
         var lines = summary.compactChatLines();
         for (var line : lines) {
-            client.getInstance().gui.getChat().addClientSystemMessage(line);
+            client.getInstance().gui.hud.getChat().addClientSystemMessage(line);
         }
     }
 }

@@ -11,9 +11,19 @@ public record MinionUpgradeEstimate (
         double currentCoinsPerDay,
         double nextCoinsPerDay,
         double extraCoinsPerDay,
-        double paybackDays
+        double paybackDays,
+        List<String> missingMaterialPrices,
+        List<String> missingOutputPrices
 ) {
+    public boolean costComplete() {
+        return missingMaterialPrices.isEmpty() && Double.isFinite(upgradeCost);
+    }
+
+    public boolean outputComplete() {
+        return missingOutputPrices.isEmpty();
+    }
+
     public boolean canPayBack() {
-        return extraCoinsPerDay > 0.0D && Double.isFinite(paybackDays);
+        return costComplete() && outputComplete() && extraCoinsPerDay > 0.0D && Double.isFinite(paybackDays);
     }
 }

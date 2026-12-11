@@ -1,5 +1,6 @@
 package com.nico.client;
 
+import com.nico.client.dailies.DailyPlannerFeature;
 import com.nico.client.history.SkyblockHistoryFeature;
 import com.nico.client.hud.HudLayoutManager;
 import com.nico.client.inventoryLayouts.core.InventoryLayoutsFeature;
@@ -16,11 +17,14 @@ public final class Main implements ClientModInitializer {
     public void onInitializeClient() {
         System.out.println("[NSM] Client initializer loaded");
 
+        UpdateChecker.init();
+
         HypixelApiClient apiClient = new HypixelApiClient(null);
         BazaarService bazaarService = new BazaarService(apiClient);
 
         HudLayoutManager hudLayout = ClientFeatureInitializer.initialize(bazaarService);
         SkyblockHistoryFeature.initialize();
+        DailyPlannerFeature.initialize();
         MemLeakFeature.initialize();
 
         InventoryLayoutsFeature.initialize();

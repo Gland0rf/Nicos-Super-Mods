@@ -1,10 +1,12 @@
 package com.nico.client.minions;
 
-import com.nico.client.configuration.NsmConfig;
 import com.nico.client.minions.base.*;
 import com.nico.client.utils.BazaarService;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
 
@@ -36,7 +38,7 @@ public class MinionUpgradeEstimator {
             return Optional.empty();
         }
 
-        double upgradeCost = calculateUpgradeCost(recipe, bazaarService);
+        UpgradeCost cost = calculateUpgradeCost(recipe, bazaarService);
 
         MinionEstimate currentEstimate =
                 outputEstimator.estimate(currentSetup, bazaarService);
@@ -50,57 +52,60 @@ public class MinionUpgradeEstimator {
         double nextCoinsPerDay = nextEstimate.coinsPerDay();
         double extraCoinsPerDay = nextCoinsPerDay - currentCoinsPerDay;
 
-        double paybackCoins = extraCoinsPerDay > 0.0D
-                ? upgradeCost / extraCoinsPerDay
-                : Double.POSITIVE_INFINITY;
+        List<String> missingOutputs = new ArrayList<>(new LinkedHashSet<>(
+                currentEstimate.missingBazaarPrices()));
+        for (String missing : nextEstimate.missingBazaarPrices()) {
+            if (!missingOutputs.contains(missing)) missingOutputs.add(missing);
+        }
+        double paybackDays = cost.missingPrices().isEmpty() && missingOutputs.isEmpty()
+                && extraCoinsPerDay > 0.0D
+                ? cost.value() / extraCoinsPerDay
+                : Double.NaN;
 
         return Optional.of(new MinionUpgradeEstimate(
                 minionData.minionId(),
                 recipe.fromTier(),
                 recipe.toTier(),
                 recipe.materials(),
-                upgradeCost,
+                cost.value(),
                 currentCoinsPerDay,
                 nextCoinsPerDay,
                 extraCoinsPerDay,
-                paybackCoins
+                paybackDays,
+                cost.missingPrices(),
+                List.copyOf(missingOutputs)
         ));
     }
 
-    private double calculateUpgradeCost(
-            MinionUpgradeRecipe recipe,
-            BazaarService bazaarService
-    ) throws IOException {
+    private UpgradeCost calculateUpgradeCost(
+            MinionUpgradeRecipe recipe, BazaarService bazaarService) throws IOException {
         double total = 0.0D;
-
+        List<String> missing = new ArrayList<>();
         for (MinionUpgradeMaterial material : recipe.materials()) {
-            if (material.productId() == null || material.productId().isEmpty()) {
+            if (material.productId() == null || material.productId().isBlank()
+                    || !Double.isFinite(material.amount()) || material.amount() <= 0.0D) {
+                missing.add(material.itemName() == null ? "Unknown material" : material.itemName());
                 continue;
             }
-
-            BazaarService.PriceMode priceMode =
-                    NsmConfig.INSTANCE.island.minionInfo.bazaarPriceMode == 1
-                            ? BazaarService.PriceMode.INSTANT_BUY
-                            : BazaarService.PriceMode.INSTANT_SELL;
-
-            OptionalDouble price =
-                    bazaarService.getPrice(material.productId(), priceMode);
-
-            if (!price.isPresent()) {
+            OptionalDouble price = bazaarService.getPrice(
+                    material.productId(), MinionPricing.ingredientMode());
+            if (price.isEmpty()) {
+                missing.add(material.itemName() == null ? material.productId() : material.itemName());
                 continue;
             }
-
             total += price.getAsDouble() * material.amount();
         }
-
-        return total;
+        return new UpgradeCost(missing.isEmpty() ? total : Double.NaN, List.copyOf(missing));
     }
+
+    private record UpgradeCost(double value, List<String> missingPrices) { }
 
     private MinionSetup copySetupForTier(MinionSetup currentSetup, int tier) {
         MinionSetup nextSetup = new MinionSetup(
                 currentSetup.getDefinition(),
                 tier
-        ).setPriceMode(currentSetup.getPriceMode());
+        ).setPriceMode(currentSetup.getPriceMode())
+                .setSaleTaxRate(currentSetup.getSaleTaxRate());
 
         for (MinionModifier modifier : currentSetup.getModifiers()) {
             nextSetup.addModifier(modifier);
