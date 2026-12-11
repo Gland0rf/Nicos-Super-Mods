@@ -243,9 +243,17 @@ public final class MinionGuiOverlay {
         lines.add("Tier: " + window.tier() + "/" + data.maxTier());
 
         if (!data.simpleEstimatorEnabled()) {
-            lines.add("Warning: special minion estimate");
+            lines.add("Warning: special minion; rough model");
         }
-
+        boolean unmodeledModifier = window.detectedModifiers().stream()
+                .anyMatch(modifier -> !modifier.isModeled());
+        lines.add("Market: " + (window.setup().getPriceMode() == BazaarService.PriceMode.INSTANT_SELL
+                ? "instant sell" : "instant buy (optimistic)"));
+        lines.add("Bazaar tax: " + formatNumber(window.setup().getSaleTaxRate() * 100.0D) + "%");
+        lines.add("After-tax/day, excludes fuel/upkeep");
+        lines.add("No NPC prices, compaction, or storage cap");
+        lines.add("Bazaar prices approximate; no guarantee");
+        if (unmodeledModifier) lines.add("Warning: unmodeled modifiers present");
         lines.add("");
 
         if (loading && estimate == null) {
@@ -257,7 +265,8 @@ public final class MinionGuiOverlay {
         }
 
         if (estimate != null) {
-            lines.add("Coins/day: " + formatCoins(estimate.coinsPerDay()));
+            lines.add((estimate.missingBazaarPrices().isEmpty() ? "Value/day est: " : "Partial value/day: ")
+                    + formatCoins(estimate.coinsPerDay()));
             lines.add("Base action: " + formatSeconds(estimate.baseSecondsBetweenActions()));
             lines.add("Effective action: " + formatSeconds(estimate.effectiveSecondsBetweenActions()));
             lines.add("Speed bonus: +" + formatNumber(estimate.totalAdditiveSpeedPercent()) + "%");
@@ -323,10 +332,24 @@ public final class MinionGuiOverlay {
                     );
                 }
 
-                lines.add("Cost: " + formatCoins(upgradeEstimate.upgradeCost()));
-                lines.add("Profit gain: " + formatCoins(upgradeEstimate.extraCoinsPerDay()) + "/day");
+                if (upgradeEstimate.costComplete()) {
+                    lines.add("Cost (insta-buy): " + formatCoins(upgradeEstimate.upgradeCost()));
+                } else {
+                    lines.add("Cost: unknown (missing material price)");
+                    for (String missing : upgradeEstimate.missingMaterialPrices()) {
+                        lines.add("! Missing: " + missing);
+                    }
+                }
+                if (upgradeEstimate.outputComplete() && !unmodeledModifier && data.simpleEstimatorEnabled()) {
+                    lines.add("Value gain: " + formatCoins(upgradeEstimate.extraCoinsPerDay()) + "/day");
+                } else {
+                    lines.add("Value gain: rough/incomplete");
+                }
 
-                if (upgradeEstimate.canPayBack()) {
+                if (!upgradeEstimate.costComplete() || !upgradeEstimate.outputComplete()
+                        || unmodeledModifier || !data.simpleEstimatorEnabled()) {
+                    lines.add("Payback: unavailable (incomplete model)");
+                } else if (upgradeEstimate.canPayBack()) {
                     lines.add("Pays back: " + formatDays(upgradeEstimate.paybackDays()));
                 } else {
                     lines.add("Pays back: never");
@@ -362,7 +385,7 @@ public final class MinionGuiOverlay {
             return 0xFFFFAA00;
         }
 
-        if (line.startsWith("Coins/day:")) {
+        if (line.startsWith("Value/day est:")) {
             return 0xFF55FF55;
         }
 

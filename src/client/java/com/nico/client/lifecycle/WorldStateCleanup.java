@@ -1,6 +1,9 @@
 package com.nico.client.lifecycle;
 
 import com.nico.client.dungeon.*;
+import com.nico.client.history.SkyblockHistoryFeature;
+import com.nico.client.dailies.DailyPlannerFeature;
+import com.nico.client.party.PartySafety;
 import com.nico.client.secretTimer.SecretRoomTimerClient;
 import com.nico.client.stacking.RoomStackingDetector;
 import com.nico.client.utils.LocationUtils;
@@ -50,6 +53,9 @@ public final class WorldStateCleanup {
         run("secret dispatcher", SecretDispatcher::clearTransientState, cleaned, failed);
         run("secret timer", SecretRoomTimerClient::clearTransientState, cleaned, failed);
         run("room stacking", RoomStackingDetector::clearTransientState, cleaned, failed);
+        run("party safety", PartySafety::reset, cleaned, failed);
+        run("daily planner session", DailyPlannerFeature::onDisconnect, cleaned, failed);
+        run("pending block breaks", SkyblockHistoryFeature::clearPendingBlockBreaks, cleaned, failed);
 
         return new Result(cleaned, failed);
     }

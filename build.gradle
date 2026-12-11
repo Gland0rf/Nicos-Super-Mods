@@ -120,6 +120,24 @@ java {
 	}
 }
 
+// Focused offline regressions using the same Minecraft classes as the client.
+sourceSets {
+	recruiterTest {
+		java.srcDir 'src/tests/recruiter'
+		compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.client.compileClasspath
+		runtimeClasspath += compileClasspath + sourceSets.client.runtimeClasspath
+	}
+}
+
+tasks.register('recruiterRegressionTest', JavaExec) {
+	group = 'verification'
+	description = 'Check recruiter filtering, tab parsing, API failures, local level scans and local-only behavior.'
+	dependsOn tasks.named('recruiterTestClasses')
+	classpath = sourceSets.recruiterTest.runtimeClasspath
+	mainClass = 'com.nico.client.recruit.RecruitRegressionTests'
+	javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+}
+
 jar {
 	inputs.property "archivesName", project.archives_base_name
 

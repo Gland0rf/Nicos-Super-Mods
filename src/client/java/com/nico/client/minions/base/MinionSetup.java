@@ -12,6 +12,7 @@ public final class MinionSetup {
     private final List<MinionModifier> modifiers = new ArrayList<>();
 
     private BazaarService.PriceMode priceMode = BazaarService.PriceMode.INSTANT_SELL;
+    private double saleTaxRate = 0.0125D;
 
     public MinionSetup(MinionDefinition definition, int tier) {
         if (definition == null) {
@@ -40,6 +41,18 @@ public final class MinionSetup {
         }
 
         return this;
+    }
+
+    public MinionSetup setSaleTaxRate(double rate) {
+        if (!Double.isFinite(rate) || rate < 0.0D || rate >= 1.0D) {
+            throw new IllegalArgumentException("Invalid Bazaar sale tax rate");
+        }
+        this.saleTaxRate = rate;
+        return this;
+    }
+
+    public double getSaleTaxRate() {
+        return saleTaxRate;
     }
 
     public MinionDefinition getDefinition() {

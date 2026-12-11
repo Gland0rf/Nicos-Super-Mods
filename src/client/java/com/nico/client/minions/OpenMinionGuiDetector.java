@@ -1,8 +1,11 @@
 package com.nico.client.minions;
 
+import com.nico.client.configuration.NsmConfig;
+import com.nico.client.configuration.category.FeatureOptions;
 import com.nico.client.minions.base.*;
 import com.nico.client.minions.base.MinionData;
 import com.nico.client.utils.BazaarService;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.world.inventory.Slot;
@@ -56,7 +59,10 @@ public final class OpenMinionGuiDetector {
         MinionData minionData = optionalData.get();
 
         MinionSetup setup = new MinionSetup(minionData.definition(), tier)
-                .setPriceMode(BazaarService.PriceMode.INSTANT_SELL);
+                .setPriceMode(MinionPricing.outputMode(
+                        NsmConfig.INSTANCE.feature(FeatureOptions.MinionProfitOverlay.class).bazaarPriceMode))
+                .setSaleTaxRate(MinionPricing.taxRate(
+                        NsmConfig.INSTANCE.feature(FeatureOptions.MinionProfitOverlay.class).bazaarTaxMode));
 
         List<DetectedMinionModifier> detectedModifiers = detectModifiers(containerScreen, minionData);
 
@@ -86,6 +92,12 @@ public final class OpenMinionGuiDetector {
             if (slot == null || !slot.hasItem()) {
                 continue;
             }
+            // The container screen includes the player's own inventory slots.
+            // Carried fuels/upgrades must never be treated as installed modifiers.
+            if (Minecraft.getInstance().player != null
+                    && slot.container == Minecraft.getInstance().player.getInventory()) {
+                continue;
+            }
 
             ItemStack stack = slot.getItem();
 
@@ -96,7 +108,7 @@ public final class OpenMinionGuiDetector {
             String itemName = clean(stack.getHoverName().getString());
 
             Optional<DetectedMinionModifier> modifier =
-                    MinionModifierFactory.fromItemName(itemName, minionData.definition());
+                    MinionModifierFactory.fromItemName(itemName, minionData.definition(), minionData.category());
 
             modifier.ifPresent(result::add);
         }

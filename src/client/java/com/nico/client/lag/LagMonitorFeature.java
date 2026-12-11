@@ -39,7 +39,6 @@ public class LagMonitorFeature {
         LagMonitorHud.register(hudLayout);
 
         initialized = true;
-        System.out.println("[NSM Lag] Lag monitor initialized");
     }
 
     private static void syncConfig() {

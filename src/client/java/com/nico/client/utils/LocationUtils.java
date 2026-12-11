@@ -35,7 +35,7 @@ public class LocationUtils {
         RIFT("The Rift"),
         BACKWATER_BAYOU("Backwater Bayou"),
         GALATEA("Galatea"),
-        THORRUS_CANYON("Thorrus Canyon"),
+        THORRUS_CANYON("Torrhus Canyon"),
         UNKNOWN("(Unknown)");
 
         public final String displayName;

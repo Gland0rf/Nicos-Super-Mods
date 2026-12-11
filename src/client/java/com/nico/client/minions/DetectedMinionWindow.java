@@ -21,6 +21,7 @@ public record DetectedMinionWindow(
                 .sorted()
                 .collect(Collectors.joining(","));
 
-        return minionId + ":" + tier + ":" + modifierSignature;
+        return minionId + ":" + tier + ":" + modifierSignature + ":"
+                + setup.getPriceMode() + ":" + setup.getSaleTaxRate();
     }
 }

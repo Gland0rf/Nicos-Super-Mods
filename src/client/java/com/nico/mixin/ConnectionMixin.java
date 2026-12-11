@@ -1,6 +1,8 @@
 package com.nico.mixin;
 
 import com.nico.client.dungeon.SecretDispatcher;
+import com.nico.client.dailies.DailyAutoCompletion;
+import com.nico.client.dailies.DailyPlannerFeature;
 import com.nico.client.history.SkyblockHistoryFeature;
 import com.nico.client.lag.DungeonRunPacketDetector;
 import com.nico.client.lag.LagMonitorService;
@@ -61,11 +63,32 @@ public abstract class ConnectionMixin {
     ) {
         LagMonitorService.getInstance().onInboundPacket(packet);
 
+        // Confirm harvesting only when Hypixel sends an authoritative state update.
+        if (packet instanceof ClientboundBlockUpdatePacket blockUpdate) {
+            runOnClientThread(() -> SkyblockHistoryFeature.onServerBlockUpdate(
+                    blockUpdate.getPos(), blockUpdate.getBlockState()));
+        } else if (packet instanceof ClientboundSectionBlocksUpdatePacket sectionUpdate) {
+            runOnClientThread(() -> sectionUpdate.runUpdates(
+                    SkyblockHistoryFeature::onServerBlockUpdate));
+        }
+
         if (packet instanceof ClientboundSystemChatPacket systemChatPacket) {
             PartySafety.onSystemChat(systemChatPacket.content());
         }
 
         runOnClientThread(() -> {
+            // Process only server-originated messages; GAME chat callbacks can also
+            // contain mod/system messages and are unsuitable as completion evidence.
+            if (packet instanceof ClientboundSystemChatPacket chatPacket) {
+                DailyPlannerFeature.onServerText(chatPacket.overlay() ? DailyAutoCompletion.Source.ACTION_BAR
+                        : DailyAutoCompletion.Source.CHAT, chatPacket.content());
+            } else if (packet instanceof ClientboundSetTitleTextPacket titlePacket) {
+                DailyPlannerFeature.onServerText(DailyAutoCompletion.Source.TITLE, titlePacket.text());
+            } else if (packet instanceof ClientboundSetSubtitleTextPacket subtitlePacket) {
+                DailyPlannerFeature.onServerText(DailyAutoCompletion.Source.SUBTITLE, subtitlePacket.text());
+            } else if (packet instanceof ClientboundSetActionBarTextPacket actionBarPacket) {
+                DailyPlannerFeature.onServerText(DailyAutoCompletion.Source.ACTION_BAR, actionBarPacket.text());
+            }
             DungeonRunPacketDetector.handle(packet);
 
             if (packet instanceof ClientboundSystemChatPacket
