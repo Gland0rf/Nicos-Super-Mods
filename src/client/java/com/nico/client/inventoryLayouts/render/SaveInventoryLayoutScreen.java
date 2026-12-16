@@ -1,5 +1,6 @@
 package com.nico.client.inventoryLayouts.render;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.nico.client.inventoryLayouts.core.InventoryLayout;
 import com.nico.client.inventoryLayouts.core.InventoryLayoutManager;
 import net.minecraft.client.Minecraft;
@@ -9,7 +10,6 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 public final class SaveInventoryLayoutScreen extends Screen {
     private final Screen menuParent;
@@ -84,8 +84,9 @@ public final class SaveInventoryLayoutScreen extends Screen {
     }
 
 
+    @Override
     public boolean keyPressed(KeyEvent event) {
-        if (event.key() == GLFW.GLFW_KEY_ENTER) {
+        if (event.key() == InputConstants.KEY_RETURN) {
             saveLayout();
             return true;
         }

@@ -106,12 +106,16 @@ HUD positions and scales are saved automatically.
 
 ## Requirements
 
-- **Mod loader:** Fabric Loader
+- **Minecraft:** 26.3 on the current development branch. Build from `version/26.2` for Minecraft 26.2.
+- **Mod loader:** Fabric Loader 0.20.1 or later for the 26.3 build
 - **Required mods:** Fabric API, Fabric Language Kotlin, ModMenu
+- **Java:** 25 or later to run the mod. Use JDK 25 to build it.
+
+See the [Minecraft 26.3 port notes](docs/minecraft-26.3-port.md) for the dependency changes and verification steps.
 
 ## Configuration
 
-NSM uses MoulConfig for its main user-facing settings.
+NSM uses SoftConfig, a MoulConfig fork, for its main user-facing settings.
 
 ### Generated data
 

@@ -219,6 +219,7 @@ abstract class WikiScreenInput extends WikiScreenInteractionRenderer {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
+        int shortcutKey = event.shortcutKey();
         boolean control = event.hasControlDownWithQuirk();
         boolean shift = event.hasShiftDown();
         boolean alt = event.hasAltDown();
@@ -249,28 +250,28 @@ abstract class WikiScreenInput extends WikiScreenInteractionRenderer {
                             control ? OpenDisposition.NEW_TAB : OpenDisposition.CURRENT_TAB
                     );
                     searchSuggestions = List.of();
-                    addressBox.setFocused(false);
+                    setFocused(null);
                 } else {
                     submitAddress(control);
                 }
                 return true;
             }
             if (key == InputConstants.KEY_ESCAPE) {
-                addressBox.setFocused(false);
+                setFocused(null);
                 searchSuggestions = List.of();
                 return true;
             }
         }
 
-        if (control && (key == InputConstants.KEY_L || key == InputConstants.KEY_K)) {
+        if (control && (shortcutKey == InputConstants.KEYCODE_L || shortcutKey == 'k')) {
             focusAddressBar(false);
             return true;
         }
-        if (control && key == InputConstants.KEY_T) {
+        if (control && shortcutKey == 't') {
             createNewTab();
             return true;
         }
-        if (control && key == InputConstants.KEY_W) {
+        if (control && shortcutKey == InputConstants.KEYCODE_W) {
             if (activeBrowserTab().closable) {
                 closeBrowserTab(activeBrowserTabIndex);
             }
@@ -281,15 +282,15 @@ abstract class WikiScreenInput extends WikiScreenInteractionRenderer {
             activateBrowserTab(Math.floorMod(activeBrowserTabIndex + direction, browserTabs.size()));
             return true;
         }
-        if (control && key == InputConstants.KEY_F) {
+        if (control && shortcutKey == InputConstants.KEYCODE_F) {
             setFindBarVisible(true);
             return true;
         }
-        if (control && key == InputConstants.KEY_D) {
+        if (control && shortcutKey == 'd') {
             toggleCurrentBookmark();
             return true;
         }
-        if (control && key == InputConstants.KEY_R) {
+        if (control && shortcutKey == InputConstants.KEYCODE_R) {
             loadPage(true);
             return true;
         }
@@ -311,7 +312,7 @@ abstract class WikiScreenInput extends WikiScreenInteractionRenderer {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double offsetX, double offsetY) {
-        if (draggingScrollbar && event.button() == 0) {
+        if (draggingScrollbar && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             ScrollbarGeometry geometry = scrollbarGeometry();
             if (geometry != null) {
                 updateScrollFromDrag(event.y(), geometry);
@@ -323,7 +324,7 @@ abstract class WikiScreenInput extends WikiScreenInteractionRenderer {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (draggingScrollbar && event.button() == 0) {
+        if (draggingScrollbar && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             draggingScrollbar = false;
             return true;
         }

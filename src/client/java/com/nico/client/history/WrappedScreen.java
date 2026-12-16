@@ -8,7 +8,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 import java.awt.*;
 import java.io.IOException;
@@ -569,7 +568,7 @@ public final class WrappedScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (super.mouseClicked(event, doubleClick)) return true;
-        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             if (event.x() < width * 0.38) previousSlide();
             else nextSlide();
             return true;
@@ -580,27 +579,28 @@ public final class WrappedScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
-        if (key == GLFW.GLFW_KEY_RIGHT || key == GLFW.GLFW_KEY_D || key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
+        int shortcutKey = event.shortcutKey();
+        if (key == InputConstants.KEY_RIGHT || shortcutKey == 'd' || key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
             nextSlide();
             return true;
         }
-        if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_A) {
+        if (key == InputConstants.KEY_LEFT || shortcutKey == InputConstants.KEYCODE_A) {
             previousSlide();
             return true;
         }
-        if (key == GLFW.GLFW_KEY_SPACE) {
+        if (key == InputConstants.KEY_SPACE) {
             nextSlide();
             return true;
         }
-        if (key == GLFW.GLFW_KEY_P) {
+        if (shortcutKey == 'p') {
             togglePause();
             return true;
         }
-        if (key == GLFW.GLFW_KEY_HOME) {
+        if (key == InputConstants.KEY_HOME) {
             setSlide(0);
             return true;
         }
-        if (key == GLFW.GLFW_KEY_END) {
+        if (key == InputConstants.KEY_END) {
             setSlide(slides.size() - 1);
             return true;
         }

@@ -317,7 +317,7 @@ abstract class WikiScreenNavigation extends WikiScreenBase {
             return;
         }
         searchSuggestions = List.of();
-        addressBox.setFocused(false);
+        setFocused(null);
         if (newTab) {
             openQueryInNewTab(query);
         } else {
@@ -329,16 +329,20 @@ abstract class WikiScreenNavigation extends WikiScreenBase {
         if (addressBox == null) {
             return;
         }
+        if (findBarVisible) {
+            setFindBarVisible(false);
+        }
         if (clear) {
             suppressAddressResponder = true;
             addressBox.setValue("");
             suppressAddressResponder = false;
         }
         addressBox.setVisible(true);
-        addressBox.setFocused(true);
+        setFocused(addressBox);
     }
 
 
+    protected abstract void setFindBarVisible(boolean visible);
     protected abstract void closeTransientUi();
     protected abstract void scrollToAnchor(String fragment);
 }

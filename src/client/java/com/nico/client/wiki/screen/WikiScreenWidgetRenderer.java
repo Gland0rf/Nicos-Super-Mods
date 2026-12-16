@@ -2,7 +2,6 @@ package com.nico.client.wiki.screen;
 
 import static com.nico.client.wiki.screen.WikiScreenMetrics.*;
 
-import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.nico.client.wiki.WikiBlock;
 import com.nico.client.wiki.WikiContent;
 import com.nico.client.wiki.WikiCraftingGrid;

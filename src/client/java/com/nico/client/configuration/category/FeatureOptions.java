@@ -1,16 +1,19 @@
 package com.nico.client.configuration.category;
 
 import com.google.gson.annotations.Expose;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.nico.client.history.WrappedConfig;
 import com.nico.client.dailies.DailyPlannerFeature;
 import com.nico.client.secretTimer.SecretRoomTimerClient;
 import io.github.notenoughupdates.moulconfig.annotations.*;
-import org.lwjgl.glfw.GLFW;
 
 public final class FeatureOptions {
     private FeatureOptions() { }
 
     public static class IntegratedWiki {
+        // SoftConfig encodes mouse bindings as button - 100 to keep them distinct from SDL keyboard codes.
+        private static final int DEFAULT_WIKI_SHORTCUT = InputConstants.MOUSE_BUTTON_RIGHT - 100;
+
         @Expose
         @ConfigOption(
                 name = "Enable",
@@ -24,8 +27,8 @@ public final class FeatureOptions {
                 name = "Wiki Shortcut",
                 desc = "The key or mouse button used with Ctrl."
         )
-        @ConfigEditorKeybind(defaultKey = GLFW.GLFW_MOUSE_BUTTON_RIGHT)
-        public int wikiShortcut = GLFW.GLFW_MOUSE_BUTTON_RIGHT;
+        @ConfigEditorKeybind(defaultKey = DEFAULT_WIKI_SHORTCUT)
+        public int wikiShortcutSdl = DEFAULT_WIKI_SHORTCUT;
     }
 
     public static class LagMonitor {

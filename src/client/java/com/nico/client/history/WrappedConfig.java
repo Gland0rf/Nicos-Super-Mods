@@ -37,17 +37,17 @@ public final class WrappedConfig {
             return defaults;
         }
 
+        Settings settings;
         try (Reader reader = Files.newBufferedReader(FILE, StandardCharsets.UTF_8)) {
-            Settings settings = GSON.fromJson(reader, Settings.class);
-            if (settings == null) settings = new Settings();
-            settings.normalize();
-            // Re-save after normalization so newly-added display toggles appear in existing files.
-            save(settings);
-            return settings;
+            settings = GSON.fromJson(reader, Settings.class);
         } catch (IOException | RuntimeException exception) {
             System.err.println("[NSM Wrapped] Could not load display config; using defaults: " + exception.getMessage());
             return new Settings();
         }
+        if (settings == null) settings = new Settings();
+        // Close the reader before replacing the config so Windows can rename the file.
+        save(settings);
+        return settings;
     }
 
     public static synchronized void ensureExists() {

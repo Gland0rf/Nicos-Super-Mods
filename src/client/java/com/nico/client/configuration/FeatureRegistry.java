@@ -2,6 +2,7 @@ package com.nico.client.configuration;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.nico.client.configuration.category.FeatureOptions;
 import io.github.notenoughupdates.moulconfig.annotations.Accordion;
 import io.github.notenoughupdates.moulconfig.annotations.Category;
 
@@ -137,7 +138,10 @@ public final class FeatureRegistry {
         JsonObject settings = element.getAsJsonObject();
         Map<String, List<JsonElement>> leaves = new HashMap<>();
         collectLeaves(settings, leaves);
-        placeLeaves(settings ,settingsType, leaves);
+        placeLeaves(settings, settingsType, leaves);
+        if (settingsType == FeatureOptions.IntegratedWiki.class) {
+            WikiShortcutMigration.migrate(settings);
+        }
     }
 
     private static void collectLeaves(JsonObject object, Map<String, List<JsonElement>> leaves) {

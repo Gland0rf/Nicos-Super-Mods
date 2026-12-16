@@ -1,5 +1,6 @@
 package com.nico.client.inventoryLayouts.core;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.nico.client.hud.HudElement;
 import com.nico.client.hud.HudLayoutManager;
 import com.nico.client.inventoryLayouts.render.InventoryLayoutOverlay;
@@ -107,7 +108,7 @@ public class InventoryLayoutsFeature {
     }
 
     public static boolean handleInventoryLayoutsClick(InventoryScreen screen, MouseButtonEvent event) {
-        if (!initialized || !MANAGER.config().enabled || event.button() != 0) {
+        if (!initialized || !MANAGER.config().enabled || event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return false;
         }
 

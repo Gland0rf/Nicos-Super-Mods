@@ -1,5 +1,6 @@
 package com.nico.client.hud;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -95,7 +96,7 @@ public class HudMoveScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() != 0) {
+        if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return super.mouseClicked(event, doubleClick);
         }
 
@@ -116,7 +117,7 @@ public class HudMoveScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (dragging == null || event.button() != 0) {
+        if (dragging == null || event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return super.mouseDragged(event, dx, dy);
         }
 
@@ -138,7 +139,7 @@ public class HudMoveScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (event.button() == 0 && dragging != null) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && dragging != null) {
             dragging = null;
             layoutManager.save();
             return true;

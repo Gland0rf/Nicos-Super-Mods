@@ -1,10 +1,12 @@
 package com.nico.mixin;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.nico.client.configuration.NsmConfig;
 import com.nico.client.configuration.category.FeatureOptions;
 import com.nico.client.inventoryLayouts.core.InventoryLayoutsFeature;
 import com.nico.client.inventoryLayouts.render.InventoryLayoutOverlay;
 import com.nico.client.wiki.screen.WikiScreen;
+import io.github.notenoughupdates.moulconfig.platform.ModernKeybindHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -38,7 +40,7 @@ public abstract class AbstractContainerScreenMixin {
             KeyEvent event,
             CallbackInfoReturnable<Boolean> callback
     ) {
-        if (!nsm$matchesWikiShortcut(event.hasControlDownWithQuirk(), event.input())) {
+        if (!nsm$matchesWikiShortcut(event.hasControlDownWithQuirk(), event.key())) {
             return;
         }
 
@@ -63,7 +65,8 @@ public abstract class AbstractContainerScreenMixin {
             return;
         }
 
-        if (!nsm$matchesWikiShortcut(event.hasControlDownWithQuirk(), event.input())) {
+        int mouseShortcut = ModernKeybindHelper.getMouseButtonKeyCode(event.button());
+        if (!nsm$matchesWikiShortcut(event.hasControlDownWithQuirk(), mouseShortcut)) {
             return;
         }
 
@@ -119,6 +122,7 @@ public abstract class AbstractContainerScreenMixin {
 
     private boolean nsm$matchesWikiShortcut(boolean controlDown, int input) {
         FeatureOptions.IntegratedWiki wiki = NsmConfig.INSTANCE.feature(FeatureOptions.IntegratedWiki.class);
-        return wiki.wikiShortcutEnabled && controlDown && input == wiki.wikiShortcut;
+        return wiki.wikiShortcutEnabled && controlDown
+                && input != InputConstants.UNKNOWN.getValue() && input == wiki.wikiShortcutSdl;
     }
 }
